@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from database import get_db
@@ -255,6 +255,64 @@ IMPORTANT RULES:
         "remaining": remaining,
         "plan":      plan,
     }
+
+
+
+@router.post("/transcribe")
+async def transcribe_coach_audio(
+    audio: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user)
+):
+    """
+    Convert a recorded voice question into text.
+    The frontend sends this text to /coach/ask so the existing
+    conversation history and daily question limits remain in use.
+    """
+    # Check the free-plan limit before spending an API call on transcription.
+    today = date.today().isoformat()
+    if (current_user.plan or "free") == "free":
+        question_log = db.query(models.CoachQuestion).filter(
+            models.CoachQuestion.user_id == current_user.id,
+            models.CoachQuestion.question_date == today
+        ).first()
+        if question_log and question_log.count >= FREE_DAILY_LIMIT:
+            raise HTTPException(
+                status_code=403,
+                detail={
+                    "error": "daily_limit_reached",
+                    "message": f"Free plan allows {FREE_DAILY_LIMIT} coach questions per day. Upgrade to Pro for unlimited questions.",
+                    "upgrade_url": "/pricing"
+                }
+            )
+
+    if not audio.content_type or not audio.content_type.startswith("audio/"):
+        raise HTTPException(status_code=400, detail="Please upload a valid audio recording.")
+
+    audio_bytes = await audio.read()
+    if not audio_bytes:
+        raise HTTPException(status_code=400, detail="The audio recording is empty.")
+
+    # Keep uploads bounded to avoid unexpectedly large requests.
+    if len(audio_bytes) > 25 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio recording must be 25 MB or smaller.")
+
+    filename = audio.filename or "voice-question.webm"
+
+    try:
+        transcription = client.audio.transcriptions.create(
+            model="whisper-1",
+            file=(filename, audio_bytes, audio.content_type),
+        )
+        transcript = (transcription.text or "").strip()
+        if not transcript:
+            raise HTTPException(status_code=422, detail="No speech could be detected in the recording.")
+
+        return {"text": transcript}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Audio transcription failed: {str(e)}")
 
 
 @router.get("/quick-prompts")
