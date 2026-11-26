@@ -29,76 +29,100 @@ CATEGORY_LABELS = {
     "pace_control":   "Pace Control",
 }
 
+# ── Shared design tokens (match the reference email image) ──
+_BG      = "#F9F8F6"   # cream background
+_INK     = "#1A1A1B"   # near-black text
+_MUTED   = "#6A6860"   # gray text
+_FAINT   = "#9A9890"   # small caps labels
+_LINE    = "#E8E4DC"   # hairline dividers
+_GOLD    = "#C9A84C"   # accent
+_GOLD_LT = "#E8C97A"
+_GREEN   = "#2E7D4F"
+_RED     = "#C24A3F"
+_SERIF   = "Georgia, 'Times New Roman', serif"
+_SANS    = "'Inter', Arial, sans-serif"
+
+
+def _footer_html(frontend_url: str) -> str:
+    """Shared footer — matches reference image: Rina sign-off + Email settings/Unsubscribe."""
+    return f"""  <div style="border-top:1px solid {_LINE};margin-top:8px;">
+    <div style="padding:28px 0 8px;">
+      <p style="font-family:{_SERIF};font-size:18px;font-weight:700;color:{_INK};margin:0;">Rina</p>
+      <p style="font-size:13px;color:{_MUTED};margin:4px 0 0;font-family:{_SANS};">Your Voice Control AI Coach</p>
+    </div>
+    <div style="border-top:1px solid {_LINE};padding:20px 0;text-align:center;">
+      <p style="font-size:12px;color:{_FAINT};margin:0;font-family:{_SANS};">
+        <a href="{frontend_url}/settings" style="color:{_FAINT};text-decoration:none;">Email settings</a>
+        &nbsp;&nbsp;&middot;&nbsp;&nbsp;
+        <a href="{frontend_url}/settings?unsubscribe=1" style="color:{_FAINT};text-decoration:none;">Unsubscribe</a>
+      </p>
+    </div>
+  </div>"""
+
+
+def _brand_header() -> str:
+    return f"""  <div style="padding:36px 0 0;">
+    <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0;font-family:{_SANS};">VOICE CONTROL AI</p>
+  </div>"""
+
 
 def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: Session):
     subject = f"Your 3-Minute Voice Exercise — {exercise.title}"
+    frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000')
 
-    html = f"""
-<!DOCTYPE html>
+    html = f"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Daily Voice Exercise</title>
 </head>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
 
-    <!-- HEADER -->
-    <div style="text-align:center;margin-bottom:32px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 8px;">VoiceControl AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:28px;font-weight:700;color:#FFFFFF;margin:0;line-height:1.2;">Your Daily Voice Exercise</h1>
-    </div>
+{_brand_header()}
 
     <!-- GREETING -->
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:15px;color:rgba(255,255,255,0.7);line-height:1.7;margin:0;">
-        Hi <strong style="color:#FFFFFF;">{_get_first_name(user.name)}</strong>, here is your 3-minute exercise for today. Consistency is what separates good speakers from great ones.
-      </p>
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
 
-    <!-- TODAY'S FOCUS -->
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 6px;">Today's Focus</p>
-      <p style="font-size:13px;color:rgba(201,168,76,0.8);margin:0 0 12px;">{CATEGORY_LABELS.get(exercise.category, exercise.category)}</p>
-      <h2 style="font-family:Georgia,serif;font-size:22px;font-weight:700;color:#FFFFFF;margin:0;">{exercise.title}</h2>
-    </div>
+    <!-- HEADLINE -->
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Today's 5-minute practice</h1>
+    <p style="font-family:{_SERIF};font-size:16px;color:{_MUTED};margin:0 0 24px;">{CATEGORY_LABELS.get(exercise.category, exercise.category)} &nbsp;&middot;&nbsp; {exercise.title}</p>
 
-    <!-- HOW TO PRACTICE -->
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.4);font-weight:600;margin:0 0 12px;">How to Practice</p>
-      <p style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.7;margin:0;">{exercise.instruction}</p>
-    </div>
+    <!-- DIVIDER -->
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
 
     <!-- PRACTICE SENTENCE -->
-    <div style="background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.28);border-radius:12px;padding:24px;margin-bottom:16px;">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 12px;">Practice Sentence</p>
-      <p style="font-family:Georgia,serif;font-size:17px;color:#E8C97A;font-style:italic;line-height:1.6;margin:0;">"{exercise.practice_template}"</p>
-    </div>
+    <p style="font-family:{_SERIF};font-size:22px;font-style:italic;color:{_INK};line-height:1.5;margin:0 0 32px;">&ldquo;{exercise.practice_template}&rdquo;</p>
 
-    <!-- TASK -->
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:24px;border:1px solid rgba(255,255,255,0.08);display:flex;align-items:flex-start;gap:12px;">
-      <span style="font-size:20px;">🎯</span>
-      <p style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.6;margin:0;">
-        <strong style="color:#FFFFFF;">Your task:</strong> Repeat this sentence 5 times. Record yourself on the last attempt and listen back. Focus on the technique above.
-      </p>
-    </div>
-
-    <!-- CTA -->
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/record"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Record Today's Assessment
+    <!-- LISTEN PILL -->
+    <div style="margin:0 0 36px;">
+      <a href="{frontend_url}/record"
+         style="display:inline-block;border:1.5px solid {_INK};color:{_INK};padding:11px 26px;border-radius:30px;font-size:14px;font-weight:600;text-decoration:none;font-family:{_SANS};">
+        &#9654;&nbsp;&nbsp;Listen to Rina&nbsp;&nbsp;&middot;&nbsp;&nbsp;0:20
       </a>
     </div>
 
-    <!-- FOOTER -->
-    <div style="text-align:center;border-top:1px solid rgba(255,255,255,0.08);padding-top:20px;">
-      <p style="font-size:12px;color:rgba(255,255,255,0.3);margin:0;">
-        VoiceControl AI · You're receiving this because you're enrolled in a training program.<br>
-        <a href="{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/dashboard" style="color:rgba(201,168,76,0.6);text-decoration:none;">View Dashboard</a>
-      </p>
-    </div>
+    <!-- DIVIDER -->
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <!-- REPEAT ALOUD -->
+    <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">Repeat aloud</p>
+    <p style="font-size:15px;color:{_MUTED};margin:6px 0 32px;font-family:{_SERIF};">Replay the example and pause where Rina pauses.</p>
+
+    <!-- TRY YOUR OWN ANSWER -->
+    <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">Try your own answer</p>
+    <p style="font-size:15px;color:{_MUTED};margin:6px 0 40px;font-family:{_SERIF};">Say it aloud, or record it for feedback in the app.</p>
+
+    <!-- CTA -->
+    <a href="{frontend_url}/record"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Open today's practice &rarr;
+    </a>
+
+{_footer_html(frontend_url)}
 
   </div>
 </body>
@@ -137,87 +161,97 @@ def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: 
         return False
 
 def send_weekly_progress_email(user: models.User, report: models.Report, prev_report: models.Report, db: Session):
-    subject = "Your Weekly Voice Progress Report 📊"
+    subject = "Your Weekly Voice Progress Report"
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
 
     feedback = json.loads(report.feedback) if report.feedback else {}
     prev_auth = round(prev_report.authority_score) if prev_report else round(report.authority_score) - 5
     improvement = round(report.authority_score) - prev_auth
     improvement_text = f"+{improvement}" if improvement >= 0 else str(improvement)
-    improvement_color = "#4ADE80" if improvement >= 0 else "#F87171"
+    improvement_color = _GREEN if improvement >= 0 else _RED
 
     # Personal bests this week
     personal_bests = feedback.get("personal_bests", [])
     pb_html = ""
     if personal_bests:
-        pb_html = """<div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-          <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 12px;">🏆 New Personal Bests This Week</p>"""
-        for pb in personal_bests:
-            pb_html += f"""<p style="font-size:14px;color:#4ADE80;margin:4px 0;">✅ {pb['metric'].title()} Score: {pb['new_score']}</p>"""
-        pb_html += "</div>"
+        rows = "".join(
+            f'<p style="font-size:14px;color:{_GREEN};margin:6px 0;font-family:{_SANS};">&#10003; {pb["metric"].title()} Score: {pb["new_score"]}</p>'
+            for pb in personal_bests
+        )
+        pb_html = f"""    <!-- PERSONAL BESTS -->
+    <div style="margin:0 0 28px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 6px;">New personal bests this week</p>
+      {rows}
+    </div>
+"""
 
     html = f"""<!DOCTYPE html>
 <html>
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
 
-    <div style="text-align:center;margin-bottom:32px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 8px;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:28px;font-weight:700;color:#FFFFFF;margin:0;">Your Weekly Progress</h1>
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
 
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:15px;color:rgba(255,255,255,0.7);line-height:1.7;margin:0;">
-        Hi <strong style="color:#FFFFFF;">{_get_first_name(user.name)}</strong>, here is your voice authority progress this week.
-      </p>
+    <!-- HEADLINE -->
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 24px;line-height:1.15;">Your weekly progress</h1>
+
+    <!-- DIVIDER -->
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <!-- AUTHORITY SCORE -->
+    <div style="margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 18px;font-family:{_SANS};">AUTHORITY SCORE</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="text-align:left;">
+            <p style="font-size:12px;color:{_FAINT};margin:0 0 4px;font-family:{_SANS};">Last week</p>
+            <p style="font-family:{_SERIF};font-size:38px;color:{_FAINT};margin:0;">{prev_auth}</p>
+          </td>
+          <td style="text-align:center;width:40px;color:{_MUTED};font-size:20px;">&rarr;</td>
+          <td style="text-align:left;">
+            <p style="font-size:12px;color:{_FAINT};margin:0 0 4px;font-family:{_SANS};">This week</p>
+            <p style="font-family:{_SERIF};font-size:38px;color:{_INK};margin:0;font-weight:700;">{round(report.authority_score)}</p>
+          </td>
+          <td style="text-align:right;">
+            <p style="font-family:{_SERIF};font-size:26px;color:{improvement_color};margin:0;font-weight:700;">{improvement_text}</p>
+            <p style="font-size:12px;color:{improvement_color};margin:4px 0 0;font-family:{_SANS};">this week</p>
+          </td>
+        </tr>
+      </table>
     </div>
 
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(201,168,76,0.28);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 16px;">Authority Score</p>
-      <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;">
-        <div style="text-align:center;">
-          <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:0 0 4px;">Last Week</p>
-          <p style="font-family:Georgia,serif;font-size:36px;font-weight:700;color:rgba(255,255,255,0.5);margin:0;">{prev_auth}</p>
-        </div>
-        <div style="font-size:24px;color:#4ADE80;">→</div>
-        <div style="text-align:center;">
-          <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:0 0 4px;">This Week</p>
-          <p style="font-family:Georgia,serif;font-size:36px;font-weight:700;color:#C9A84C;margin:0;">{round(report.authority_score)}</p>
-        </div>
-        <div style="margin-left:auto;text-align:center;">
-          <p style="font-family:Georgia,serif;font-size:28px;font-weight:700;color:{improvement_color};margin:0;">{improvement_text}</p>
-          <p style="font-size:11px;color:{improvement_color};margin:4px 0 0;">this week</p>
-        </div>
-      </div>
-    </div>
+    <!-- DIVIDER -->
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
 
-    {pb_html}
-
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.4);font-weight:600;margin:0 0 16px;">Score Breakdown</p>
+{pb_html}
+    <!-- SCORE BREAKDOWN -->
+    <div style="margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 18px;font-family:{_SANS};">SCORE BREAKDOWN</p>
       {_score_row("Confidence", round(report.confidence_score))}
       {_score_row("Presence",   round(report.presence_score))}
       {_score_row("Leadership", round(report.leadership_score))}
     </div>
 
-    <div style="background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.28);border-radius:12px;padding:20px 24px;margin-bottom:24px;text-align:center;">
-      <p style="font-size:11px;color:#C9A84C;margin:0 0 6px;text-transform:uppercase;letter-spacing:0.15em;">Current Level</p>
-      <p style="font-family:Georgia,serif;font-size:22px;font-weight:700;color:#E8C97A;margin:0;">{feedback.get('user_level', 'Developing Presence')}</p>
+    <!-- LEVEL -->
+    <div style="margin:0 0 36px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 8px;font-family:{_SANS};">CURRENT LEVEL</p>
+      <p style="font-family:{_SERIF};font-size:24px;font-weight:700;color:{_GOLD};margin:0;">{feedback.get('user_level', 'Developing Presence')}</p>
     </div>
 
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/record"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Record This Week's Assessment
-      </a>
-    </div>
+    <!-- CTA -->
+    <a href="{frontend_url}/record"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Record this week's assessment &rarr;
+    </a>
 
-    <div style="text-align:center;border-top:1px solid rgba(255,255,255,0.08);padding-top:20px;">
-      <p style="font-size:12px;color:rgba(255,255,255,0.3);margin:0;">
-        Voice Control AI · Weekly Progress Report<br>
-        <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/dashboard" style="color:rgba(201,168,76,0.6);text-decoration:none;">View Dashboard</a>
-      </p>
-    </div>
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -249,37 +283,47 @@ def send_weekly_progress_email(user: models.User, report: models.Report, prev_re
 
 
 def _score_row(label: str, score: int) -> str:
-    bar_width = score
-    return f"""
-    <div style="margin-bottom:12px;">
-      <div style="display:flex;justify-content:space-between;margin-bottom:5px;">
-        <span style="font-size:13px;color:rgba(255,255,255,0.6);">{label}</span>
-        <span style="font-size:13px;font-weight:600;color:#C9A84C;">{score}</span>
+    bar_width = max(0, min(100, score))
+    return f"""      <div style="margin-bottom:16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="font-size:14px;color:{_MUTED};font-family:{_SANS};">{label}</td>
+            <td align="right" style="font-size:14px;font-weight:700;color:{_INK};font-family:{_SANS};">{score}</td>
+          </tr>
+        </table>
+        <div style="background:{_LINE};border-radius:4px;height:5px;margin-top:6px;">
+          <div style="background:{_GOLD};height:5px;border-radius:4px;width:{bar_width}%;"></div>
+        </div>
       </div>
-      <div style="background:rgba(255,255,255,0.06);border-radius:4px;height:5px;">
-        <div style="background:#C9A84C;height:5px;border-radius:4px;width:{bar_width}%;"></div>
-      </div>
-    </div>
-    """
+"""
 
 
 def send_test_email(user: models.User, db: Session):
     """Test email — sirf verify karne ke liye"""
-    subject = "✅ VoiceControl AI — Email System Working"
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
+    subject = "Voice Control AI — Email System Working"
 
-    html = f"""
-<!DOCTYPE html>
+    html = f"""<!DOCTYPE html>
 <html>
-<body style="background:#0A0E1A;font-family:Arial,sans-serif;padding:40px;">
-  <div style="max-width:480px;margin:0 auto;background:#111827;border-radius:12px;padding:32px;border:1px solid rgba(201,168,76,0.3);">
-    <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 12px;">VoiceControl AI</p>
-    <h1 style="font-family:Georgia,serif;font-size:24px;color:#FFFFFF;margin:0 0 16px;">Email System Working ✅</h1>
-    <p style="font-size:14px;color:rgba(255,255,255,0.6);line-height:1.7;margin:0 0 16px;">
-      Hi {_get_first_name(user.name)}, this is a test email confirming that the Resend integration is working correctly for VoiceControl AI.
-    </p>
-    <p style="font-size:14px;color:rgba(255,255,255,0.6);line-height:1.7;margin:0;">
-      Daily exercise emails and weekly progress reports are now ready to send.
-    </p>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
+    </div>
+
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Email system working</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">This is a test email confirming that the Resend integration is working correctly for Voice Control AI.</p>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <p style="font-size:16px;color:{_MUTED};line-height:1.7;margin:0 0 40px;">Daily exercise emails and weekly progress reports are now ready to send.</p>
+
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>
@@ -309,37 +353,42 @@ def send_test_email(user: models.User, db: Session):
         return False
 
 def send_welcome_email(user: models.User, db: Session):
-    subject = "Welcome to Voice Control AI 🎙️"
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
+    subject = "Welcome to Voice Control AI"
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
-    <div style="text-align:center;margin-bottom:32px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:28px;color:#FFFFFF;margin:8px 0;">Welcome, {_get_first_name(user.name)}.</h1>
-      <p style="font-size:15px;color:rgba(255,255,255,0.6);">Your voice coaching journey starts now.</p>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:15px;color:rgba(255,255,255,0.8);line-height:1.7;margin:0;">
-        Voice Control AI analyzes your voice using acoustic analysis and gives you a personalized Authority Score — then recommends daily exercises to help you sound more confident, credible, and unignorable.
-      </p>
-    </div>
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:24px;border:1px solid rgba(201,168,76,0.28);">
-      <p style="font-size:12px;color:#C9A84C;text-transform:uppercase;letter-spacing:0.15em;margin:0 0 16px;font-weight:600;">How it works</p>
-      <p style="color:rgba(255,255,255,0.7);font-size:14px;line-height:1.8;margin:0;">
-        1. Record 60 seconds of speaking<br>
-        2. Get your Authority Score + full analysis<br>
-        3. Complete daily exercises<br>
-        4. Record again weekly to track improvement
-      </p>
-    </div>
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/record"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Start Your First Assessment
-      </a>
-    </div>
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.3);">Voice Control AI · voicecontrol.tech</p>
+
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Welcome.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">Your voice coaching journey starts now.</p>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 32px;">Voice Control AI analyzes your voice using acoustic analysis and gives you a personalized Authority Score — then recommends daily exercises to help you sound more confident, credible, and unignorable.</p>
+
+    <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">How it works</p>
+    <p style="font-size:15px;color:{_MUTED};line-height:1.9;margin:6px 0 40px;">
+      1. Record 60 seconds of speaking<br>
+      2. Get your Authority Score + full analysis<br>
+      3. Complete daily exercises<br>
+      4. Record again weekly to track improvement
+    </p>
+
+    <a href="{frontend_url}/record"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Start your first assessment &rarr;
+    </a>
+
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -367,39 +416,68 @@ def send_assessment_complete_email(user: models.User, report: models.Report, db:
     if pref and not pref.assessment_complete:
         return False
 
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
     feedback = json.loads(report.feedback) if report.feedback else {}
     weaknesses = feedback.get("weaknesses", [])
     strengths = feedback.get("strengths", [])
     subject = f"Your Voice Assessment Results — Authority Score: {round(report.authority_score)}"
 
+    weaknesses_html = ""
+    if weaknesses:
+        rows = "".join(f'<p style="color:{_RED};font-size:14px;margin:6px 0;font-family:{_SANS};">&#9888;&nbsp; {w}</p>' for w in weaknesses)
+        weaknesses_html = f"""    <div style="margin:0 0 24px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 6px;">Areas to improve</p>
+      {rows}
+    </div>
+"""
+    strengths_html = ""
+    if strengths:
+        rows = "".join(f'<p style="color:{_GREEN};font-size:14px;margin:6px 0;font-family:{_SANS};">&#10003;&nbsp; {s}</p>' for s in strengths)
+        strengths_html = f"""    <div style="margin:0 0 24px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 6px;">Your strengths</p>
+      {rows}
+    </div>
+"""
+
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
-    <div style="text-align:center;margin-bottom:24px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:26px;color:#FFFFFF;margin:8px 0;">Your Assessment Results</h1>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(201,168,76,0.28);text-align:center;">
-      <p style="font-size:11px;color:#C9A84C;text-transform:uppercase;letter-spacing:0.15em;margin:0 0 8px;">Authority Score</p>
-      <p style="font-family:Georgia,serif;font-size:52px;font-weight:700;color:#C9A84C;margin:0;">{round(report.authority_score)}</p>
-      <p style="font-size:14px;color:rgba(255,255,255,0.5);margin:4px 0 0;">out of 100 · {feedback.get('user_level', 'Developing Presence')}</p>
+
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 24px;line-height:1.15;">Your assessment results</h1>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <!-- SCORE -->
+    <div style="text-align:left;margin:0 0 36px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 8px;font-family:{_SANS};">AUTHORITY SCORE</p>
+      <p style="font-family:{_SERIF};font-size:56px;font-weight:700;color:{_INK};margin:0;">{round(report.authority_score)}</p>
+      <p style="font-size:14px;color:{_MUTED};margin:6px 0 0;">out of 100 &nbsp;&middot;&nbsp; {feedback.get('user_level', 'Developing Presence')}</p>
     </div>
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:12px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 12px;">Score Breakdown</p>
+
+    <!-- BREAKDOWN -->
+    <div style="margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 18px;font-family:{_SANS};">SCORE BREAKDOWN</p>
       {_score_row("Confidence",  round(report.confidence_score))}
       {_score_row("Presence",    round(report.presence_score))}
       {_score_row("Leadership",  round(report.leadership_score))}
     </div>
-    {'<div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);"><p style="font-size:12px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 12px;">Areas to Improve</p>' + ''.join([f'<p style="color:#F87171;font-size:14px;margin:4px 0;">⚠️ {w}</p>' for w in weaknesses]) + '</div>' if weaknesses else ''}
-    {'<div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);"><p style="font-size:12px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 12px;">Your Strengths</p>' + ''.join([f'<p style="color:#4ADE80;font-size:14px;margin:4px 0;">✅ {s}</p>' for s in strengths]) + '</div>' if strengths else ''}
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/exercises"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Continue Training
-      </a>
-    </div>
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.3);">Voice Control AI · voicecontrol.tech</p>
+
+{weaknesses_html}{strengths_html}
+    <a href="{frontend_url}/exercises"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Continue training &rarr;
+    </a>
+
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -427,27 +505,33 @@ def send_missed_practice_email(user: models.User, days_missed: int, db: Session)
     if pref and not pref.practice_reminders:
         return False
 
-    subject = "Your voice misses you 🎙️"
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
+    subject = "Your voice misses you"
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
-    <div style="text-align:center;margin-bottom:32px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:26px;color:#FFFFFF;margin:8px 0;">You haven't practiced in {days_missed} days.</h1>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:15px;color:rgba(255,255,255,0.7);line-height:1.7;margin:0;">
-        Your voice improves with consistent practice. Today's challenge takes less than 60 seconds — and it keeps your streak alive.
-      </p>
-    </div>
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/record"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Start Today's Challenge
-      </a>
-    </div>
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.3);">Voice Control AI · <a href="{os.getenv('FRONTEND_URL')}/dashboard" style="color:rgba(201,168,76,0.6);text-decoration:none;">View Dashboard</a></p>
+
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 24px;line-height:1.15;">You haven't practiced in {days_missed} days.</h1>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 40px;">Your voice improves with consistent practice. Today's challenge takes less than 60 seconds — and it keeps your streak alive.</p>
+
+    <a href="{frontend_url}/record"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Start today's challenge &rarr;
+    </a>
+
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -475,41 +559,49 @@ def send_personal_best_email(user: models.User, personal_bests: list, db: Sessio
     if pref and not pref.achievement_emails:
         return False
 
-    subject = "🏆 New Personal Best — Voice Control AI"
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
+    subject = "New Personal Best — Voice Control AI"
     bests_html = ""
     for pb in personal_bests:
         improvement = f"+{pb['improvement']}" if pb.get('improvement') else "First score!"
-        bests_html += f"""
-        <div style="background:rgba(201,168,76,0.08);border:1px solid rgba(201,168,76,0.28);border-radius:8px;padding:16px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center;">
-          <div>
-            <p style="font-size:12px;color:rgba(255,255,255,0.5);margin:0 0 4px;text-transform:uppercase;letter-spacing:0.1em;">{pb['metric'].title()} Score</p>
-            <p style="font-family:Georgia,serif;font-size:28px;color:#C9A84C;margin:0;font-weight:700;">{pb['new_score']}</p>
-          </div>
-          <p style="font-size:16px;color:#4ADE80;font-weight:700;margin:0;">{improvement}</p>
-        </div>"""
+        bests_html += f"""      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px solid {_LINE};border-radius:10px;margin-bottom:12px;">
+        <tr>
+          <td style="padding:16px 20px;">
+            <p style="font-size:11px;color:{_FAINT};margin:0 0 4px;text-transform:uppercase;letter-spacing:0.14em;font-family:{_SANS};">{pb['metric'].title()} Score</p>
+            <p style="font-family:{_SERIF};font-size:30px;color:{_INK};margin:0;font-weight:700;">{pb['new_score']}</p>
+          </td>
+          <td align="right" style="padding:16px 20px;font-size:16px;color:{_GREEN};font-weight:700;font-family:{_SANS};">{improvement}</td>
+        </tr>
+      </table>
+"""
 
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
-    <div style="text-align:center;margin-bottom:24px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:26px;color:#FFFFFF;margin:8px 0;">New Personal Best!</h1>
-      <p style="color:rgba(255,255,255,0.5);font-size:14px;">You just set a new record, {_get_first_name(user.name)}.</p>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
-    <div style="margin-bottom:16px;">{bests_html}</div>
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:24px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:14px;color:rgba(255,255,255,0.7);line-height:1.7;margin:0;">
-        Keep building your executive voice. Every practice session moves you closer to the top.
-      </p>
-    </div>
-    <div style="text-align:center;margin-bottom:32px;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/dashboard"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        View Dashboard
-      </a>
-    </div>
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.3);">Voice Control AI · voicecontrol.tech</p>
+
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">New personal best!</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">You just set a new record.</p>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+{bests_html}
+    <p style="font-size:16px;color:{_MUTED};line-height:1.7;margin:0 0 36px;">Keep building your executive voice. Every practice session moves you closer to the top.</p>
+
+    <a href="{frontend_url}/dashboard"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      View dashboard &rarr;
+    </a>
+
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -553,7 +645,7 @@ def send_monthly_report_email(user: models.User, db: Session):
     first_this_month = reports[0]
     improvement = round(latest.authority_score - first_this_month.authority_score)
     improvement_text = f"+{improvement}" if improvement >= 0 else str(improvement)
-    improvement_color = "#4ADE80" if improvement >= 0 else "#F87171"
+    improvement_color = _GREEN if improvement >= 0 else _RED
 
     latest_feedback = json.loads(latest.feedback) if latest.feedback else {}
     weaknesses = latest_feedback.get("weaknesses", [])
@@ -567,71 +659,96 @@ def send_monthly_report_email(user: models.User, db: Session):
     best_metric = max(score_improvements, key=score_improvements.get)
     best_metric_val = score_improvements[best_metric]
 
+    frontend_url = os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')
     subject = f"Your Monthly Voice Report — {datetime.utcnow().strftime('%B %Y')}"
+
+    stat_cards = f"""      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:12px;">
+        <tr>
+          <td width="49%" style="border:1px solid {_LINE};border-radius:10px;padding:18px;text-align:center;">
+            <p style="font-size:11px;color:{_FAINT};text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;font-family:{_SANS};">Total Recordings</p>
+            <p style="font-family:{_SERIF};font-size:34px;color:{_INK};margin:0;font-weight:700;">{total_recordings}</p>
+          </td>
+          <td width="2%"></td>
+          <td width="49%" style="border:1px solid {_LINE};border-radius:10px;padding:18px;text-align:center;">
+            <p style="font-size:11px;color:{_FAINT};text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;font-family:{_SANS};">Highest Score</p>
+            <p style="font-family:{_SERIF};font-size:34px;color:{_GOLD};margin:0;font-weight:700;">{highest_score}</p>
+          </td>
+        </tr>
+      </table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:28px;">
+        <tr>
+          <td width="49%" style="border:1px solid {_LINE};border-radius:10px;padding:18px;text-align:center;">
+            <p style="font-size:11px;color:{_FAINT};text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;font-family:{_SANS};">Average Score</p>
+            <p style="font-family:{_SERIF};font-size:34px;color:{_INK};margin:0;font-weight:700;">{avg_score}</p>
+          </td>
+          <td width="2%"></td>
+          <td width="49%" style="border:1px solid {_LINE};border-radius:10px;padding:18px;text-align:center;">
+            <p style="font-size:11px;color:{_FAINT};text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;font-family:{_SANS};">Best Improvement</p>
+            <p style="font-family:{_SERIF};font-size:20px;color:{_GREEN};margin:0;font-weight:700;">{best_metric}</p>
+            <p style="font-size:13px;color:{_GREEN};margin:4px 0 0;font-family:{_SANS};">+{best_metric_val} points</p>
+          </td>
+        </tr>
+      </table>
+"""
+
+    weaknesses_html = ""
+    if weaknesses:
+        rows = "".join(f'<p style="color:{_RED};font-size:14px;margin:6px 0;font-family:{_SANS};">&#9888;&nbsp; {w}</p>' for w in weaknesses[:2])
+        weaknesses_html = f"""    <div style="margin:0 0 28px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 6px;">Focus for next month</p>
+      {rows}
+    </div>
+"""
 
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:560px;margin:0 auto;padding:32px 16px;">
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
 
-    <div style="text-align:center;margin-bottom:32px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 8px;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:26px;color:#FFFFFF;margin:0;">Your Monthly Voice Report</h1>
-      <p style="font-size:13px;color:rgba(255,255,255,0.4);margin:6px 0 0;">{datetime.utcnow().strftime('%B %Y')}</p>
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
 
-    <div style="background:#111827;border-radius:12px;padding:24px;margin-bottom:16px;border:1px solid rgba(201,168,76,0.28);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 16px;">This Month's Authority Score</p>
-      <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;">
-        <div style="text-align:center;">
-          <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:0 0 4px;">Start of Month</p>
-          <p style="font-family:Georgia,serif;font-size:40px;color:rgba(255,255,255,0.5);margin:0;font-weight:700;">{round(first_this_month.authority_score)}</p>
-        </div>
-        <div style="font-size:20px;color:#4ADE80;">→</div>
-        <div style="text-align:center;">
-          <p style="font-size:11px;color:rgba(255,255,255,0.4);margin:0 0 4px;">End of Month</p>
-          <p style="font-family:Georgia,serif;font-size:40px;color:#C9A84C;margin:0;font-weight:700;">{round(latest.authority_score)}</p>
-        </div>
-        <div style="margin-left:auto;text-align:center;">
-          <p style="font-family:Georgia,serif;font-size:28px;color:{improvement_color};margin:0;font-weight:700;">{improvement_text}</p>
-          <p style="font-size:11px;color:{improvement_color};margin:4px 0 0;">this month</p>
-        </div>
-      </div>
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 6px;line-height:1.15;">Your monthly voice report</h1>
+    <p style="font-size:15px;color:{_MUTED};margin:0 0 24px;">{datetime.utcnow().strftime('%B %Y')}</p>
+
+    <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
+
+    <!-- MONTH SCORE -->
+    <div style="margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 18px;font-family:{_SANS};">THIS MONTH'S AUTHORITY SCORE</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr>
+          <td style="text-align:left;">
+            <p style="font-size:12px;color:{_FAINT};margin:0 0 4px;font-family:{_SANS};">Start of month</p>
+            <p style="font-family:{_SERIF};font-size:38px;color:{_FAINT};margin:0;">{round(first_this_month.authority_score)}</p>
+          </td>
+          <td style="text-align:center;width:40px;color:{_MUTED};font-size:20px;">&rarr;</td>
+          <td style="text-align:left;">
+            <p style="font-size:12px;color:{_FAINT};margin:0 0 4px;font-family:{_SANS};">End of month</p>
+            <p style="font-family:{_SERIF};font-size:38px;color:{_INK};margin:0;font-weight:700;">{round(latest.authority_score)}</p>
+          </td>
+          <td style="text-align:right;">
+            <p style="font-family:{_SERIF};font-size:26px;color:{improvement_color};margin:0;font-weight:700;">{improvement_text}</p>
+            <p style="font-size:12px;color:{improvement_color};margin:4px 0 0;font-family:{_SANS};">this month</p>
+          </td>
+        </tr>
+      </table>
     </div>
 
-    <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:16px;">
-      <div style="background:#111827;border-radius:12px;padding:20px;border:1px solid rgba(255,255,255,0.08);text-align:center;">
-        <p style="font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;">Total Recordings</p>
-        <p style="font-family:Georgia,serif;font-size:36px;color:#FFFFFF;margin:0;font-weight:700;">{total_recordings}</p>
-      </div>
-      <div style="background:#111827;border-radius:12px;padding:20px;border:1px solid rgba(255,255,255,0.08);text-align:center;">
-        <p style="font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;">Highest Score</p>
-        <p style="font-family:Georgia,serif;font-size:36px;color:#C9A84C;margin:0;font-weight:700;">{highest_score}</p>
-      </div>
-      <div style="background:#111827;border-radius:12px;padding:20px;border:1px solid rgba(255,255,255,0.08);text-align:center;">
-        <p style="font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;">Average Score</p>
-        <p style="font-family:Georgia,serif;font-size:36px;color:#FFFFFF;margin:0;font-weight:700;">{avg_score}</p>
-      </div>
-      <div style="background:#111827;border-radius:12px;padding:20px;border:1px solid rgba(74,222,128,0.15);text-align:center;">
-        <p style="font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 8px;">Best Improvement</p>
-        <p style="font-family:Georgia,serif;font-size:22px;color:#4ADE80;margin:0;font-weight:700;">{best_metric}</p>
-        <p style="font-size:13px;color:#4ADE80;margin:4px 0 0;">+{best_metric_val} points</p>
-      </div>
-    </div>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
 
-    {'<div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:16px;border:1px solid rgba(255,255,255,0.08);"><p style="font-size:11px;color:rgba(255,255,255,0.4);text-transform:uppercase;letter-spacing:0.12em;margin:0 0 12px;">Focus For Next Month</p>' + ''.join([f'<p style="color:#F87171;font-size:14px;margin:4px 0;">⚠️ {w}</p>' for w in weaknesses[:2]]) + '</div>' if weaknesses else ''}
+{stat_cards}{weaknesses_html}
+    <a href="{frontend_url}/record"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
+      Start next month strong &rarr;
+    </a>
 
-    <div style="text-align:center;margin:24px 0;">
-      <a href="{os.getenv('FRONTEND_URL', 'https://voicecontrol.tech')}/record"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;">
-        Start Next Month Strong
-      </a>
-    </div>
+{_footer_html(frontend_url)}
 
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.3);">
-      Voice Control AI · Monthly Report<br>
-      <a href="{os.getenv('FRONTEND_URL')}/dashboard" style="color:rgba(201,168,76,0.6);text-decoration:none;">View Dashboard</a>
-    </p>
   </div>
 </body>
 </html>"""
@@ -757,18 +874,16 @@ def send_exercise_recommendation_email(user: models.User, db: Session):
     })
 
     steps_html = "".join([
-        f'<div style="display:flex;gap:12px;margin-bottom:10px;align-items:flex-start;">'
-        f'<span style="background:rgba(201,168,76,0.15);border:1px solid rgba(201,168,76,0.3);color:#C9A84C;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;margin-top:1px;">{i+1}</span>'
-        f'<p style="font-size:13px;color:rgba(255,255,255,0.75);line-height:1.6;margin:0;">{step}</p>'
-        f'</div>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-bottom:12px;">'
+        f'<tr><td width="30" valign="top"><span style="border:1.5px solid {_INK};color:{_INK};width:22px;height:22px;border-radius:50%;display:inline-block;text-align:center;line-height:22px;font-size:11px;font-weight:700;font-family:{_SANS};">{i+1}</span></td>'
+        f'<td style="font-size:14px;color:{_MUTED};line-height:1.6;font-family:{_SERIF};padding-left:10px;">{step}</td></tr></table>'
         for i, step in enumerate(detail["steps"])
     ])
 
     scores_html = "".join([
-        f'<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid rgba(255,255,255,0.05);">'
-        f'<span style="font-size:13px;color:rgba(255,255,255,0.6);">{CATEGORY_LABELS.get(k, k)}</span>'
-        f'<span style="font-size:14px;font-weight:700;color:{"#F87171" if k == weakest_category else "#4ADE80" if v >= 70 else "#C9A84C"};">{v}/100{" ← Focus here" if k == weakest_category else ""}</span>'
-        f'</div>'
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-bottom:1px solid {_LINE};">'
+        f'<tr><td style="padding:9px 0;font-size:13px;color:{_MUTED};font-family:{_SANS};">{CATEGORY_LABELS.get(k, k)}</td>'
+        f'<td align="right" style="padding:9px 0;font-size:14px;font-weight:700;color:{_RED if k == weakest_category else _GREEN if v >= 70 else _GOLD};font-family:{_SANS};">{v}/100{" &larr; Focus here" if k == weakest_category else ""}</td></tr></table>'
         for k, v in all_scores.items()
     ])
 
@@ -776,77 +891,67 @@ def send_exercise_recommendation_email(user: models.User, db: Session):
 
     html = f"""<!DOCTYPE html>
 <html>
-<body style="margin:0;padding:0;background:#0A0E1A;font-family:'Inter',Arial,sans-serif;">
-  <div style="max-width:580px;margin:0 auto;padding:32px 16px;">
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:580px;margin:0 auto;padding:0 24px 40px;">
 
-    <div style="text-align:center;margin-bottom:28px;">
-      <p style="font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 6px;">Voice Control AI</p>
-      <h1 style="font-family:Georgia,serif;font-size:24px;color:#FFFFFF;margin:0 0 6px;">Your AI Voice Coach</h1>
-      <p style="font-size:13px;color:rgba(255,255,255,0.4);margin:0;">Personalized training based on your voice data</p>
+{_brand_header()}
+
+    <!-- GREETING -->
+    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
     </div>
 
-    <!-- GREETING + AUTHORITY SCORE -->
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:14px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:14px;color:rgba(255,255,255,0.8);margin:0 0 10px;">
-        Hi <strong style="color:#FFFFFF;">{_get_first_name(user.name)}</strong> — your current Authority Score is <strong style="color:#C9A84C;font-size:16px;">{authority_score}/100</strong>.
-        Your AI Voice Coach has identified your biggest area to work on today.
-      </p>
-    </div>
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Your AI voice coach</h1>
+    <p style="font-size:15px;color:{_MUTED};margin:0 0 24px;">Personalized training based on your voice data</p>
 
-    <!-- SCORE BREAKDOWN -->
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:14px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.4);font-weight:600;margin:0 0 12px;">Your Current Scores</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+
+    <!-- AUTHORITY SCORE -->
+    <p style="font-size:16px;color:{_MUTED};line-height:1.7;margin:0 0 28px;">Your current Authority Score is <strong style="color:{_INK};">{authority_score}/100</strong>. Your AI Voice Coach has identified your biggest area to work on today.</p>
+
+    <!-- SCORES -->
+    <div style="margin:0 0 28px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 10px;font-family:{_SANS};">YOUR CURRENT SCORES</p>
       {scores_html}
     </div>
 
-    <!-- WHY THIS MATTERS -->
-    <div style="background:rgba(248,113,113,0.07);border:1px solid rgba(248,113,113,0.2);border-radius:12px;padding:20px 24px;margin-bottom:14px;">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#F87171;font-weight:600;margin:0 0 10px;">⚠️ Why This Needs Attention</p>
-      <p style="font-size:14px;color:rgba(255,255,255,0.8);line-height:1.7;margin:0;">{detail["why"]}</p>
+    <!-- WHY -->
+    <div style="margin:0 0 28px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 8px;">Why this needs attention</p>
+      <p style="font-size:15px;color:{_MUTED};line-height:1.7;margin:0;">{detail["why"]}</p>
     </div>
 
-    <!-- TODAY'S EXERCISE -->
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:14px;border:1px solid rgba(201,168,76,0.28);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:#C9A84C;font-weight:600;margin:0 0 6px;">Today's Exercise · {category_label}</p>
-      <h2 style="font-family:Georgia,serif;font-size:20px;color:#FFFFFF;margin:0 0 12px;">{exercise.title}</h2>
-      <p style="font-size:14px;color:rgba(255,255,255,0.75);line-height:1.7;margin:0 0 14px;">{detail["how"]}</p>
-      <div style="background:rgba(201,168,76,0.06);border-radius:8px;padding:14px 16px;">
-        <p style="font-size:10px;text-transform:uppercase;letter-spacing:0.12em;color:#C9A84C;font-weight:600;margin:0 0 8px;">Practice Sentence</p>
-        <p style="font-family:Georgia,serif;font-size:15px;color:#E8C97A;font-style:italic;margin:0;">"{exercise.practice_template}"</p>
-      </div>
+    <!-- EXERCISE -->
+    <div style="margin:0 0 28px;">
+      <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 8px;font-family:{_SANS};">TODAY'S EXERCISE &nbsp;&middot;&nbsp; {category_label.upper()}</p>
+      <p style="font-family:{_SERIF};font-size:24px;font-weight:700;color:{_INK};margin:0 0 10px;">{exercise.title}</p>
+      <p style="font-size:15px;color:{_MUTED};line-height:1.7;margin:0 0 16px;">{detail["how"]}</p>
+      <p style="font-family:{_SERIF};font-size:18px;font-style:italic;color:{_INK};line-height:1.5;margin:0;">&ldquo;{exercise.practice_template}&rdquo;</p>
     </div>
 
-    <!-- STEP BY STEP -->
-    <div style="background:#111827;border-radius:12px;padding:20px 24px;margin-bottom:14px;border:1px solid rgba(255,255,255,0.08);">
-      <p style="font-size:10px;letter-spacing:0.2em;text-transform:uppercase;color:rgba(255,255,255,0.4);font-weight:600;margin:0 0 14px;">How To Practice — Step by Step</p>
+    <!-- STEPS -->
+    <div style="margin:0 0 28px;">
+      <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0 0 14px;">How to practice — step by step</p>
       {steps_html}
     </div>
 
-    <!-- AI VOICE COACH TIP -->
-    <div style="background:rgba(201,168,76,0.06);border:1px solid rgba(201,168,76,0.18);border-radius:12px;padding:16px 20px;margin-bottom:20px;display:flex;gap:12px;align-items:flex-start;">
-      <span style="font-size:20px;flex-shrink:0;">🎓</span>
-      <p style="font-size:13px;color:rgba(255,255,255,0.8);line-height:1.6;margin:0;">
-        <strong style="color:#C9A84C;">AI Voice Coach tip:</strong> {detail["tip"]}
-      </p>
+    <!-- TIP -->
+    <div style="border:1px solid {_LINE};border-radius:10px;padding:16px 20px;margin:0 0 32px;">
+      <p style="font-size:13px;color:{_MUTED};line-height:1.6;margin:0;"><strong style="color:{_INK};">Coach tip:</strong> {detail["tip"]}</p>
     </div>
 
     <!-- CTA -->
-    <div style="text-align:center;margin-bottom:28px;">
-      <a href="{exercises_url}"
-         style="display:inline-block;background:#C9A84C;color:#0A0E1A;padding:13px 32px;border-radius:8px;font-size:15px;font-weight:700;text-decoration:none;margin-bottom:10px;display:block;">
-        Practice This Exercise Now →
-      </a>
-      <a href="{frontend_url}/record"
-         style="display:inline-block;background:transparent;color:#C9A84C;padding:11px 28px;border-radius:8px;font-size:13px;font-weight:600;text-decoration:none;border:1px solid rgba(201,168,76,0.35);margin-top:8px;">
-        Record a New Assessment
-      </a>
-    </div>
+    <a href="{exercises_url}"
+       style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:12px;">
+      Practice this exercise now &rarr;
+    </a>
+    <a href="{frontend_url}/record"
+       style="display:block;border:1.5px solid {_INK};color:{_INK};padding:14px 28px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SANS};margin-bottom:44px;">
+      Record a new assessment
+    </a>
 
-    <p style="text-align:center;font-size:12px;color:rgba(255,255,255,0.25);">
-      Voice Control AI · AI Voice Coach<br>
-      <a href="{frontend_url}/dashboard" style="color:rgba(201,168,76,0.5);text-decoration:none;">Dashboard</a> ·
-      <a href="{frontend_url}/settings" style="color:rgba(201,168,76,0.5);text-decoration:none;">Email Settings</a>
-    </p>
+{_footer_html(frontend_url)}
+
   </div>
 </body>
 </html>"""
@@ -1230,122 +1335,80 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
     listen_url = audio_url or f"{frontend_url}/coach?mode=listen&token={token}&focus={focus}"
 
     first_name = _get_first_name(user.name)
+    focus_label = FOCUS_LABELS.get(focus, focus)
 
-    # --- NEW EMAIL DESIGN START ---
+    # --- EMAIL DESIGN (matches reference image) ---
     html = f"""<!DOCTYPE html>
 <html>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 </head>
-<body style="margin:0;padding:0;background:#F9F8F6;font-family:'Georgia',serif;">
-<div style="max-width:560px;margin:0 auto;padding:20px 16px;">
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+<div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
 
-  <!-- HEADER -->
-  <div style="padding:40px 0 32px;text-align:left;">
-    <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:#9A9890;font-weight:600;margin:0 0 32px;font-family:'Inter',Arial,sans-serif;">
-      VOICE CONTROL AI
-    </p>
-    <p style="font-size:28px;color:#1A1A1B;line-height:1.4;margin:0 0 16px;font-weight:400;">
-      Hi {first_name},
-    </p>
-    <p style="font-size:17px;color:#4A4840;line-height:1.75;margin:0;font-weight:400;">
-      {content_data.get("opening", "")}
-    </p>
+{_brand_header()}
+
+  <!-- GREETING -->
+  <div style="padding:28px 0 8px;">
+    <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {first_name},</p>
   </div>
 
+  <!-- HEADLINE -->
+  <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Today's 5-minute practice</h1>
+  <p style="font-family:{_SERIF};font-size:16px;color:{_MUTED};margin:0 0 20px;">{content_data.get("opening", "")}</p>
+
   <!-- DIVIDER -->
-  <div style="height:1px;background:#E8E4DC;margin:0 0 40px;"></div>
+  <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
 
   <!-- SENTENCE LABEL -->
-  <p style="font-size:10px;letter-spacing:0.22em;text-transform:uppercase;color:#9A9890;font-weight:600;margin:0 0 20px;font-family:'Inter',Arial,sans-serif;">
-    YOUR SENTENCE TO PRACTICE FOR TODAY
-  </p>
+  <p style="font-size:11px;letter-spacing:0.22em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 20px;font-family:{_SANS};">YOUR SENTENCE FOR TODAY &nbsp;&middot;&nbsp; {focus_label.upper()}</p>
 
   <!-- THE SENTENCE -->
-  <div style="padding:0 0 40px;">
-    <p style="font-size:26px;color:#1A1A1B;line-height:1.45;margin:0;font-weight:400;font-style:italic;">
-      &ldquo;{sentence}&rdquo;
-    </p>
+  <p style="font-family:{_SERIF};font-size:24px;font-style:italic;color:{_INK};line-height:1.5;margin:0 0 32px;">&ldquo;{sentence}&rdquo;</p>
+
+  <!-- LISTEN PILL -->
+  <div style="margin:0 0 36px;">
+    <a href="{listen_url}"
+       style="display:inline-block;border:1.5px solid {_INK};color:{_INK};padding:11px 26px;border-radius:30px;font-size:14px;font-weight:600;text-decoration:none;font-family:{_SANS};">
+      &#9654;&nbsp;&nbsp;Listen to Rina&nbsp;&nbsp;&middot;&nbsp;&nbsp;0:20
+    </a>
   </div>
 
   <!-- DIVIDER -->
-  <div style="height:1px;background:#E8E4DC;margin:0 0 40px;"></div>
+  <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
 
   <!-- LISTEN -->
-  <div style="margin-bottom:36px;">
-    <p style="font-size:13px;letter-spacing:0.1em;color:#1A1A1B;font-weight:700;margin:0 0 8px;font-family:'Inter',Arial,sans-serif;">
-      🎧 LISTEN
-    </p>
-    <p style="font-size:15px;color:#6A6860;line-height:1.65;margin:0 0 16px;font-weight:400;">
-      {content_data.get("listen_instruction", "")}
-    </p>
-    <a href="{listen_url}"
-       style="display:inline-block;border:1.5px solid #1A1A1B;color:#1A1A1B;padding:10px 24px;border-radius:30px;font-size:12px;font-weight:700;letter-spacing:0.1em;text-decoration:none;font-family:'Inter',Arial,sans-serif;">
-      LISTEN
-    </a>
-  </div>
+  <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">Listen</p>
+  <p style="font-size:15px;color:{_MUTED};margin:6px 0 28px;">{content_data.get("listen_instruction", "")}</p>
 
   <!-- SHADOW -->
-  <div style="margin-bottom:36px;">
-    <p style="font-size:13px;letter-spacing:0.1em;color:#1A1A1B;font-weight:700;margin:0 0 8px;font-family:'Inter',Arial,sans-serif;">
-      🗣️ SHADOW
-    </p>
-    <p style="font-size:15px;color:#6A6860;line-height:1.65;margin:0;font-weight:400;">
-      {content_data.get("shadow_instruction", "")}
-    </p>
-  </div>
+  <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">Repeat aloud</p>
+  <p style="font-size:15px;color:{_MUTED};margin:6px 0 28px;">{content_data.get("shadow_instruction", "")}</p>
 
   <!-- SPEAK -->
-  <div style="margin-bottom:48px;">
-    <p style="font-size:13px;letter-spacing:0.1em;color:#1A1A1B;font-weight:700;margin:0 0 8px;font-family:'Inter',Arial,sans-serif;">
-      🎙️ SPEAK
-    </p>
-    <p style="font-size:15px;color:#6A6860;line-height:1.65;margin:0;font-weight:400;">
-      {content_data.get("speak_instruction", "")}
-    </p>
-  </div>
+  <p style="font-family:{_SERIF};font-size:22px;font-weight:700;color:{_INK};margin:0;">Try your own answer</p>
+  <p style="font-size:15px;color:{_MUTED};margin:6px 0 40px;">{content_data.get("speak_instruction", "")}</p>
 
   <!-- MAIN CTA -->
-  <div style="margin-bottom:48px;">
-    <a href="{coach_url}"
-       style="display:block;background:#1A1A1B;color:#FFFFFF;padding:18px 32px;border-radius:6px;font-size:13px;font-weight:700;letter-spacing:0.12em;text-decoration:none;text-align:center;font-family:'Inter',Arial,sans-serif;">
-      PRACTISE WITH YOUR VOICE CONTROL AI COACH &rarr;
-    </a>
-  </div>
+  <a href="{coach_url}"
+     style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:40px;">
+    Open today's practice &rarr;
+  </a>
 
   <!-- DIVIDER -->
-  <div style="height:1px;background:#E8E4DC;margin:0 0 36px;"></div>
+  <div style="height:1px;background:{_LINE};margin:0 0 32px;"></div>
 
   <!-- CLOSING -->
-  <div style="padding-bottom:48px;">
-    <p style="font-size:16px;color:#4A4840;line-height:1.7;margin:0 0 28px;font-weight:400;">
-      {content_data.get("closing", "Take this into one real conversation today.")}
-    </p>
-    <p style="font-size:15px;color:#9A9890;line-height:1.6;margin:0 0 6px;font-weight:400;">
-      {content_data.get("sign_off", "See you tomorrow.")}
-    </p>
-    <p style="font-size:15px;color:#1A1A1B;font-weight:600;margin:0;font-family:'Inter',Arial,sans-serif;">Rina</p>
-    <p style="font-size:13px;color:#9A9890;margin:4px 0 0;font-family:'Inter',Arial,sans-serif;">Your Voice Control AI Coach</p>
-  </div>
+  <p style="font-size:16px;color:{_MUTED};line-height:1.7;margin:0 0 24px;">{content_data.get("closing", "Take this into one real conversation today.")}</p>
+  <p style="font-size:15px;color:{_FAINT};margin:0 0 28px;">{content_data.get("sign_off", "See you tomorrow.")}</p>
 
-  <!-- FOOTER -->
-  <div style="border-top:1px solid #E8E4DC;padding-top:24px;text-align:center;">
-    <p style="font-size:11px;color:#BBBAB6;margin:0 0 6px;font-family:'Inter',Arial,sans-serif;">
-      Voice Control AI &nbsp;·&nbsp;
-      <a href="{frontend_url}/dashboard" style="color:#BBBAB6;text-decoration:none;">Dashboard</a>
-      &nbsp;·&nbsp;
-      <a href="{frontend_url}/settings" style="color:#BBBAB6;text-decoration:none;">Email Settings</a>
-    </p>
-    <p style="font-size:11px;color:#BBBAB6;margin:0;font-family:'Inter',Arial,sans-serif;">
-      <a href="{frontend_url}/settings?unsubscribe=1" style="color:#BBBAB6;text-decoration:underline;">Unsubscribe</a>
-    </p>
-  </div>
+{_footer_html(frontend_url)}
 
 </div>
 </body>
 </html>"""
-    # --- NEW EMAIL DESIGN END ---
+    # --- EMAIL DESIGN END ---
 
     try:
         response = resend.Emails.send({
