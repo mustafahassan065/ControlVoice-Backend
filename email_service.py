@@ -1332,7 +1332,8 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
     token = _generate_secure_token(user.id)
     frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
     coach_url = f"{frontend_url}/coach?mode=practice&token={token}&focus={focus}"
-    listen_url = audio_url or f"{frontend_url}/coach?mode=listen&token={token}&focus={focus}"
+    # Listen button -> Exercises page (token ke sath, taake login ke baghair khule)
+    listen_url = f"{frontend_url}/exercises?token={token}&focus={focus}"
 
     first_name = _get_first_name(user.name)
     focus_label = FOCUS_LABELS.get(focus, focus)
