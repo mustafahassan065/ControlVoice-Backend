@@ -1,4 +1,5 @@
 import resend
+from urllib.parse import quote
 
 def _get_first_name(full_name: str) -> str:
     """Safely extract first name — handles 'Sevil Velsha' → 'Sevil'"""
@@ -43,6 +44,12 @@ _SERIF   = "Georgia, 'Times New Roman', serif"
 _SANS    = "'Inter', Arial, sans-serif"
 
 
+def _app_link(frontend_url: str, path: str) -> str:
+    """Email button link: always goes via /login first, then redirects to `path` after sign-in.
+    Avoids 'could not validate credentials' on protected pages opened from email."""
+    return f"{frontend_url}/login?next={quote(path, safe='')}"
+
+
 def _footer_html(frontend_url: str) -> str:
     """Shared footer — matches reference image: Rina sign-off + Email settings/Unsubscribe."""
     return f"""  <div style="border-top:1px solid {_LINE};margin-top:8px;">
@@ -52,9 +59,9 @@ def _footer_html(frontend_url: str) -> str:
     </div>
     <div style="border-top:1px solid {_LINE};padding:20px 0;text-align:center;">
       <p style="font-size:12px;color:{_FAINT};margin:0;font-family:{_SANS};">
-        <a href="{frontend_url}/settings" style="color:{_FAINT};text-decoration:none;">Email settings</a>
+        <a href="{_app_link(frontend_url, '/settings')}" style="color:{_FAINT};text-decoration:none;">Email settings</a>
         &nbsp;&nbsp;&middot;&nbsp;&nbsp;
-        <a href="{frontend_url}/settings?unsubscribe=1" style="color:{_FAINT};text-decoration:none;">Unsubscribe</a>
+        <a href="{_app_link(frontend_url, '/settings?unsubscribe=1')}" style="color:{_FAINT};text-decoration:none;">Unsubscribe</a>
       </p>
     </div>
   </div>"""
@@ -99,7 +106,7 @@ def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: 
 
     <!-- LISTEN PILL -->
     <div style="margin:0 0 36px;">
-      <a href="{frontend_url}/record"
+      <a href="{_app_link(frontend_url, '/record')}"
          style="display:inline-block;border:1.5px solid {_INK};color:{_INK};padding:11px 26px;border-radius:30px;font-size:14px;font-weight:600;text-decoration:none;font-family:{_SANS};">
         &#9654;&nbsp;&nbsp;Listen to Rina&nbsp;&nbsp;&middot;&nbsp;&nbsp;0:20
       </a>
@@ -117,7 +124,7 @@ def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: 
     <p style="font-size:15px;color:{_MUTED};margin:6px 0 40px;font-family:{_SERIF};">Say it aloud, or record it for feedback in the app.</p>
 
     <!-- CTA -->
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Open today's practice &rarr;
     </a>
@@ -245,7 +252,7 @@ def send_weekly_progress_email(user: models.User, report: models.Report, prev_re
     </div>
 
     <!-- CTA -->
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Record this week's assessment &rarr;
     </a>
@@ -382,7 +389,7 @@ def send_welcome_email(user: models.User, db: Session):
       4. Record again weekly to track improvement
     </p>
 
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Start your first assessment &rarr;
     </a>
@@ -471,7 +478,7 @@ def send_assessment_complete_email(user: models.User, report: models.Report, db:
     </div>
 
 {weaknesses_html}{strengths_html}
-    <a href="{frontend_url}/exercises"
+    <a href="{_app_link(frontend_url, '/exercises')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Continue training &rarr;
     </a>
@@ -525,7 +532,7 @@ def send_missed_practice_email(user: models.User, days_missed: int, db: Session)
 
     <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 40px;">Your voice improves with consistent practice. Today's challenge takes less than 60 seconds — and it keeps your streak alive.</p>
 
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Start today's challenge &rarr;
     </a>
@@ -595,7 +602,7 @@ def send_personal_best_email(user: models.User, personal_bests: list, db: Sessio
 {bests_html}
     <p style="font-size:16px;color:{_MUTED};line-height:1.7;margin:0 0 36px;">Keep building your executive voice. Every practice session moves you closer to the top.</p>
 
-    <a href="{frontend_url}/dashboard"
+    <a href="{_app_link(frontend_url, '/dashboard')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       View dashboard &rarr;
     </a>
@@ -742,7 +749,7 @@ def send_monthly_report_email(user: models.User, db: Session):
     <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
 
 {stat_cards}{weaknesses_html}
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Start next month strong &rarr;
     </a>
@@ -816,7 +823,7 @@ def send_exercise_recommendation_email(user: models.User, db: Session):
     category_label = CATEGORY_LABELS.get(weakest_category, weakest_category)
     authority_score = round(latest_report.authority_score)
     frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
-    exercises_url = f"{frontend_url}/exercises?category={weakest_category}"
+    exercises_url = _app_link(frontend_url, f"/exercises?category={weakest_category}")
 
     # Detailed why + how per category
     CATEGORY_DETAIL = {
@@ -945,7 +952,7 @@ def send_exercise_recommendation_email(user: models.User, db: Session):
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:12px;">
       Practice this exercise now &rarr;
     </a>
-    <a href="{frontend_url}/record"
+    <a href="{_app_link(frontend_url, '/record')}"
        style="display:block;border:1.5px solid {_INK};color:{_INK};padding:14px 28px;border-radius:10px;font-size:14px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SANS};margin-bottom:44px;">
       Record a new assessment
     </a>
@@ -1329,11 +1336,10 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
     audio_url = _generate_audio_url(sentence, user.id)
 
     # Deep links
-    token = _generate_secure_token(user.id)
     frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
-    coach_url = f"{frontend_url}/coach?mode=practice&token={token}&focus={focus}"
-    # Listen button -> Exercises page (token ke sath, taake login ke baghair khule)
-    listen_url = f"{frontend_url}/exercises?token={token}&focus={focus}"
+    coach_url = _app_link(frontend_url, f"/coach?mode=practice&focus={focus}")
+    # Listen button -> login first, then Exercises page
+    listen_url = _app_link(frontend_url, f"/exercises?focus={focus}")
 
     first_name = _get_first_name(user.name)
     focus_label = FOCUS_LABELS.get(focus, focus)
