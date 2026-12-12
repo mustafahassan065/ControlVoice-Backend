@@ -50,6 +50,21 @@ def _app_link(frontend_url: str, path: str) -> str:
     return f"{frontend_url}/login?next={quote(path, safe='')}"
 
 
+def _today_practice_link(frontend_url: str, sentence: str = "", audio_url: str = "", focus: str = "") -> str:
+    """Daily-practice buttons: /login first, then straight to the "Today's Practice"
+    section on /exercises (sentence + Rina audio travel in the query string)."""
+    parts = []
+    if focus:
+        parts.append(f"focus={quote(focus, safe='')}")
+    if sentence:
+        parts.append(f"s={quote(sentence, safe='')}")
+    if audio_url:
+        parts.append(f"a={quote(audio_url, safe='')}")
+    query = "&".join(parts)
+    path = "/exercises" + (f"?{query}" if query else "") + "#today-practice"
+    return _app_link(frontend_url, path)
+
+
 def _footer_html(frontend_url: str) -> str:
     """Shared footer — matches reference image: Rina sign-off + Email settings/Unsubscribe."""
     return f"""  <div style="border-top:1px solid {_LINE};margin-top:8px;">
@@ -76,6 +91,12 @@ def _brand_header() -> str:
 def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: Session):
     subject = f"Your 3-Minute Voice Exercise — {exercise.title}"
     frontend_url = os.getenv('FRONTEND_URL', 'http://localhost:3000')
+    today_url = _today_practice_link(
+        frontend_url,
+        sentence=exercise.practice_template or "",
+        audio_url=getattr(exercise, "correct_audio_url", None) or "",
+        focus=exercise.category or "",
+    )
 
     html = f"""<!DOCTYPE html>
 <html>
@@ -106,7 +127,7 @@ def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: 
 
     <!-- LISTEN PILL -->
     <div style="margin:0 0 36px;">
-      <a href="{_app_link(frontend_url, '/record')}"
+      <a href="{today_url}"
          style="display:inline-block;border:1.5px solid {_INK};color:{_INK};padding:11px 26px;border-radius:30px;font-size:14px;font-weight:600;text-decoration:none;font-family:{_SANS};">
         &#9654;&nbsp;&nbsp;Listen to Rina&nbsp;&nbsp;&middot;&nbsp;&nbsp;0:20
       </a>
@@ -124,7 +145,7 @@ def send_daily_exercise_email(user: models.User, exercise: models.Exercise, db: 
     <p style="font-size:15px;color:{_MUTED};margin:6px 0 40px;font-family:{_SERIF};">Say it aloud, or record it for feedback in the app.</p>
 
     <!-- CTA -->
-    <a href="{_app_link(frontend_url, '/record')}"
+    <a href="{today_url}"
        style="display:block;background:{_INK};color:#FFFFFF;padding:17px 32px;border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin-bottom:44px;">
       Open today's practice &rarr;
     </a>
@@ -1337,9 +1358,10 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
 
     # Deep links
     frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
-    coach_url = _app_link(frontend_url, f"/coach?mode=practice&focus={focus}")
-    # Listen button -> login first, then Exercises page
-    listen_url = _app_link(frontend_url, f"/exercises?focus={focus}")
+    # Listen pill + "Open today's practice" -> login first, then Today's Practice section
+    today_url = _today_practice_link(frontend_url, sentence=sentence, audio_url=audio_url or "", focus=focus)
+    coach_url = today_url
+    listen_url = today_url
 
     first_name = _get_first_name(user.name)
     focus_label = FOCUS_LABELS.get(focus, focus)
