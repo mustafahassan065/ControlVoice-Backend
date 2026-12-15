@@ -1465,3 +1465,152 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
         db.commit()
         print(f"Daily coach email error: {e}")
         return False
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  RINA COURSE EMAILS  ("The Art of Being Irresistible")
+#  Same cream / ink / gold design as the emails above. Triggered by routes/rina_course.py
+#  (schedule, timing and "send once" logic live there).
+# ═══════════════════════════════════════════════════════════════════════════
+RINA_LESSONS_META = {
+    1: ("Magnetic Presence", "Make an impression before you finish your first sentence.", "Have you ever wondered why some men naturally attract attention when they enter a room? It is not necessarily because they are handsome, wealthy or successful. Their appearance, movements, posture and voice communicate confidence before they reveal anything about themselves."),
+    2: ("Look Good. Smell Good. Sound Good.", "Create an attractive presence that engages the senses.", "Imagine a man wearing expensive clothes and a sophisticated fragrance. Everything about his appearance communicates confidence."),
+    3: ("The Voice of a Confident Man", "Sound like a man who knows what he wants.", "Have you ever noticed how some men communicate confidence without speaking loudly or trying to dominate a conversation? Their secret is often in the way they breathe, control their speaking tempo and use their intonation."),
+    4: ("The Power of Silence", "Sometimes, the most powerful part of a conversation is what happens between the words.", "When a man feels nervous around a woman he likes, he may speak too quickly, fill every silence and rush from one subject to another. But silence does not have to be uncomfortable."),
+    5: ("The Art of Complimenting a Woman", "Make her feel that you notice something special about her.", "A woman may receive many compliments about her appearance, but a thoughtful compliment about her personality, intelligence, creativity or sense of humour can be particularly memorable. The secret is to notice something genuine about her rather than simply repeating familiar romantic phrases."),
+    6: ("The Art of Flirting", "Turn an ordinary conversation into an exciting romantic encounter.", "Have you ever wondered why some men can say something completely ordinary and make a woman smile? The secret is often not in their words but in their intonation. The same sentence can sound serious, boring, humorous or flirtatious depending on how you pronounce it."),
+    7: ("Creating Emotional Connection", "Become the man she genuinely enjoys talking to.", "Physical attraction may create initial interest, but emotional connection can make someone want to spend more time with you. A man who knows how to listen, ask interesting questions and share his own experiences can transform an ordinary conversation into something meaningful."),
+    8: ("The Voice of Romantic Desire", "Learn to express attraction without losing your confidence.", "Have you ever noticed how someone’s voice changes when they speak to a person they are attracted to? Their tempo may become slower, their timbre warmer and their pauses more meaningful. The emotional quality of the voice can transform an ordinary sentence into an intimate expression of attraction."),
+    9: ("Becoming Your Own Irresistible Man", "Don’t imitate another man. Become the most attractive version of yourself.", "Throughout this programme, you have learned how your appearance, body language, vocal timbre, pitch, pauses and emotional expression influence the impression you create. But becoming an attractive man is not about performing a collection of techniques."),
+}
+
+
+def _rina_thumb(frontend_url: str, lesson_id: int) -> str:
+    return f"{frontend_url}/images/lessons/{lesson_id}.jpg"
+
+
+def _rina_shell(frontend_url: str, inner: str) -> str:
+    return f"""<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+
+{_brand_header()}
+
+{inner}
+
+{_footer_html(frontend_url)}
+
+  </div>
+</body>
+</html>"""
+
+
+def _rina_button(href: str, label: str, dark: bool = True) -> str:
+    bg, fg, border = (_INK, "#FFFFFF", _INK) if dark else ("transparent", _INK, _INK)
+    return (f'<a href="{href}" style="display:block;background:{bg};color:{fg};border:1px solid {border};padding:17px 32px;'
+            f'border-radius:10px;font-size:17px;font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};'
+            f'margin-bottom:16px;">{label}</a>')
+
+
+def _rina_send(user: models.User, db: Session, email_type: str, subject: str, html: str) -> bool:
+    try:
+        response = resend.Emails.send({"from": FROM_EMAIL, "to": user.email, "subject": subject, "html": html})
+        db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject,
+                               status="sent", resend_id=response.get("id", "")))
+        db.commit()
+        return True
+    except Exception as e:
+        db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject, status="failed"))
+        db.commit()
+        print(f"Rina email error ({email_type}): {e}")
+        return False
+
+
+def send_rina_lesson_email(user: models.User, lesson_id: int, db: Session, completed: bool = False) -> bool:
+    """Lesson N email: number + title, thumbnail, short intro, button, Rina invitation, teaser of the next lesson.
+    If the lesson is already completed the email adapts (review / move on) instead of repeating the invitation."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    title, tagline, intro = RINA_LESSONS_META[lesson_id]
+    nxt = RINA_LESSONS_META.get(lesson_id + 1)
+    link = _app_link(frontend_url, "/rina-course")
+    name = _get_first_name(user.name)
+
+    if completed:
+        subject = f"Lesson {lesson_id} is already complete. Well done."
+        heading = "You're ahead of schedule."
+        lead = f"You have already completed Lesson {lesson_id}: {title}. There is nothing you need to do today except keep the momentum."
+        body = (f'<p style="font-size:16px;color:{_MUTED};line-height:1.75;margin:0 0 28px;">Want to revisit it? You can watch the film again and practise the exercises whenever you like.</p>')
+        button = _rina_button(link, "Continue my programme &rarr;")
+        rina_box = ""
+    else:
+        subject = f"Lesson {lesson_id}: {title}"
+        heading = f"Lesson {lesson_id}. {title}"
+        lead = tagline
+        body = (f'<p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 28px;">{intro}</p>')
+        button = _rina_button(link, f"Start Lesson {lesson_id} &rarr;")
+        rina_box = f"""<div style="background:#FFFFFF;border:1px solid {_LINE};border-radius:12px;padding:20px 22px;margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_GOLD};font-weight:600;margin:0 0 8px;font-family:{_SANS};">Practise with Rina</p>
+      <p style="font-size:16px;color:{_INK};line-height:1.65;margin:0;">After the lesson, Rina is waiting to practise it with you live and give you personal feedback.</p>
+    </div>"""
+
+    teaser = ""
+    if nxt:
+        teaser = f"""<div style="border-top:1px solid {_LINE};padding:24px 0 8px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 6px;font-family:{_SANS};">Coming next</p>
+      <p style="font-family:{_SERIF};font-size:19px;font-weight:700;color:{_INK};margin:0 0 4px;">Lesson {lesson_id + 1}. {nxt[0]}</p>
+      <p style="font-size:15px;color:{_MUTED};line-height:1.6;margin:0;">{nxt[1]}</p>
+    </div>"""
+
+    inner = f"""    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {name},</p>
+    </div>
+    <img src="{_rina_thumb(frontend_url, lesson_id)}" alt="Lesson {lesson_id}" width="512" style="width:100%;max-width:512px;border-radius:12px;display:block;margin:0 0 24px;">
+    <h1 style="font-family:{_SERIF};font-size:32px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.2;">{heading}</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">{lead}</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+    {body}
+    {rina_box}
+    {button}
+    {teaser}"""
+    return _rina_send(user, db, f"rina_lesson_{lesson_id}", subject, _rina_shell(frontend_url, inner))
+
+
+def send_rina_intro_upsell_email(user: models.User, db: Session, hours_left: int = 6) -> bool:
+    """Sent shortly before the intro access expires. Wording is price-neutral on purpose (pricing is configurable)."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = f"Your access to Rina ends in about {hours_left} hours"
+    inner = f"""    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
+    </div>
+    <h1 style="font-family:{_SERIF};font-size:32px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.2;">Don't stop at Lesson 1.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">Your introductory access ends in about {hours_left} hours.</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 20px;">Lesson 1 showed you how a first impression is built. The complete programme takes you the rest of the way:</p>
+    <p style="font-size:15px;color:{_MUTED};line-height:1.9;margin:0 0 32px;">
+      &bull; Nine cinematic lessons, from presence to romantic expression<br>
+      &bull; A guided live session with Rina for every lesson<br>
+      &bull; Personal feedback and a final report on how far you have come
+    </p>
+    {_rina_button(_app_link(frontend_url, "/rina-course"), "Unlock the complete programme &rarr;")}"""
+    return _rina_send(user, db, "rina_intro_upsell", subject, _rina_shell(frontend_url, inner))
+
+
+def send_rina_upgrade_invite(user: models.User, db: Session) -> bool:
+    """Sent after Lesson 1 is completed on the intro plan: invitation to buy the full programme."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    nxt = RINA_LESSONS_META[2]
+    subject = "You finished Lesson 1. Ready for the next step?"
+    inner = f"""    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
+    </div>
+    <h1 style="font-family:{_SERIF};font-size:32px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.2;">Lesson 1 complete.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">You have taken the first step in becoming irresistible.</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 28px;">Eight more lessons are waiting, each with its own cinematic film, exercises and a live session with Rina.</p>
+    <div style="background:#FFFFFF;border:1px solid {_LINE};border-radius:12px;padding:20px 22px;margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_GOLD};font-weight:600;margin:0 0 8px;font-family:{_SANS};">Next up</p>
+      <p style="font-family:{_SERIF};font-size:19px;font-weight:700;color:{_INK};margin:0 0 4px;">Lesson 2. {nxt[0]}</p>
+      <p style="font-size:15px;color:{_MUTED};line-height:1.6;margin:0;">{nxt[1]}</p>
+    </div>
+    {_rina_button(_app_link(frontend_url, "/rina-course"), "Unlock the complete programme &rarr;")}"""
+    return _rina_send(user, db, "rina_upgrade_invite", subject, _rina_shell(frontend_url, inner))
