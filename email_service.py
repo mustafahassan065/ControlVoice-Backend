@@ -1466,11 +1466,7 @@ def send_daily_coach_email(user: models.User, db: Session) -> bool:
         print(f"Daily coach email error: {e}")
         return False
 
-# ═══════════════════════════════════════════════════════════════════════════
-#  RINA COURSE EMAILS  ("The Art of Being Irresistible")
-#  Same cream / ink / gold design as the emails above. Triggered by routes/rina_course.py
-#  (schedule, timing and "send once" logic live there).
-# ═══════════════════════════════════════════════════════════════════════════
+
 RINA_LESSONS_META = {
     1: ("Magnetic Presence", "Make an impression before you finish your first sentence.", "Have you ever wondered why some men naturally attract attention when they enter a room? It is not necessarily because they are handsome, wealthy or successful. Their appearance, movements, posture and voice communicate confidence before they reveal anything about themselves."),
     2: ("Look Good. Smell Good. Sound Good.", "Create an attractive presence that engages the senses.", "Imagine a man wearing expensive clothes and a sophisticated fragrance. Everything about his appearance communicates confidence."),
@@ -1614,3 +1610,22 @@ def send_rina_upgrade_invite(user: models.User, db: Session) -> bool:
     </div>
     {_rina_button(_app_link(frontend_url, "/rina-course"), "Unlock the complete programme &rarr;")}"""
     return _rina_send(user, db, "rina_upgrade_invite", subject, _rina_shell(frontend_url, inner))
+
+
+def send_academy_certificate_email(user: models.User, number: str, db: Session) -> bool:
+    """Sent automatically when all nine core Academy lessons are completed (certificate issued)."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = "Your Voice Control AI Academy certificate"
+    inner = f"""    <div style="padding:28px 0 8px;">
+      <p style="font-size:26px;color:{_INK};line-height:1.4;margin:0 0 20px;">Hi, {_get_first_name(user.name)},</p>
+    </div>
+    <h1 style="font-family:{_SERIF};font-size:36px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Congratulations.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">You have completed all nine lessons of Voice Control AI Academy.</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{_MUTED};line-height:1.75;margin:0 0 24px;">Your personalised certificate of completion is ready to download from your Academy dashboard.</p>
+    <div style="background:#FFFFFF;border:1px solid {_LINE};border-radius:12px;padding:20px 22px;margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_GOLD};font-weight:600;margin:0 0 8px;font-family:{_SANS};">Certificate ID</p>
+      <p style="font-family:{_SERIF};font-size:20px;font-weight:700;color:{_INK};margin:0;">{number}</p>
+    </div>
+    {_rina_button(_app_link(frontend_url, "/academy#learn"), "Download my certificate &rarr;")}"""
+    return _rina_send(user, db, "academy_certificate", subject, _rina_shell(frontend_url, inner))
