@@ -10,11 +10,15 @@ schedule) is in CONFIG below. No admin panel. Prices are PLACEHOLDERS until the 
 
 ENV used:  TAVUS_API_KEY, TAVUS_RINA_FLIRT_DEPLOYMENT_ID (new), OPENAI_API_KEY, RESEND_API_KEY,
            FROM_EMAIL, FRONTEND_URL (already exist)
-optional:  TAVUS_RINA_FLIRT_PAL_ID / TAVUS_RINA_FLIRT_FACE_ID (only if no deployment id),
+           ELEVENLABS_API_KEY (voice demos "Hear How to Say It")
+optional:  ELEVENLABS_VOICE_ID (Rina's voice; default = a premade female voice), ELEVENLABS_MODEL (default eleven_multilingual_v2),
+           RINA_TTS_DIR (where cached mp3 files are kept, default ./rina_tts_cache), RINA_FREE_DAILY_CAP (landing free demos per day, default 300),
+           TAVUS_RINA_FLIRT_PAL_ID / TAVUS_RINA_FLIRT_FACE_ID (only if no deployment id),
            STRIPE_LINK_INTRO / STRIPE_LINK_FULL / STRIPE_LINK_PREMIUM / STRIPE_LINK_TOPUP,
            STRIPE_WEBHOOK_SECRET (whsec_..., for /rina/stripe-webhook), CRON_SECRET (protects /rina/cron/emails),
            RINA_DEV_GRANT=1 (test without payment)
 """
+import base64
 import hashlib
 import hmac
 import json
@@ -47,17 +51,17 @@ _link = lambda name: os.getenv(name) or _DUMMY
 
 CONFIG = {
     "plans": {
-        # Intro offer: lesson 1 + ONE live session
-        "intro": {"name": "Discover Rina", "priceUsd": 5, "recurring": False, "accessHours": 24,
-                  "lessons": [1], "liveMinutes": 5, "sessionMaxMinutes": 5, "maxSessions": 1,
+        # THE single $5 offer: 24 h, all 9 lessons, 5 live sessions of max 60 s, 20 voice demos. One-time, no renewal.
+        "intro": {"name": "24-Hour Pass", "priceUsd": 5, "recurring": False, "accessHours": 24,
+                  "lessons": "all", "liveMinutes": 5, "sessionMaxSeconds": 60, "maxSessions": 5, "ttsDemos": 20,
                   "freeTalk": False, "emailSequence": False, "stripeLink": _link("STRIPE_LINK_INTRO")},
         # Complete programme
         "full": {"name": "Complete Transformation", "priceUsd": 79, "recurring": False, "accessHours": 720,
-                 "lessons": "all", "liveMinutes": 90, "sessionMaxMinutes": 12, "maxSessions": None,
+                 "lessons": "all", "liveMinutes": 90, "sessionMaxMinutes": 12, "maxSessions": None, "ttsDemos": 150,
                  "freeTalk": True, "emailSequence": True, "stripeLink": _link("STRIPE_LINK_FULL")},
         # Monthly coaching
         "premium": {"name": "Rina Premium", "priceUsd": 149, "recurring": True, "accessHours": 720,
-                    "lessons": "all", "liveMinutes": 300, "sessionMaxMinutes": 20, "maxSessions": None,
+                    "lessons": "all", "liveMinutes": 300, "sessionMaxMinutes": 20, "maxSessions": None, "ttsDemos": 500,
                     "freeTalk": True, "emailSequence": True, "stripeLink": _link("STRIPE_LINK_PREMIUM")},
     },
     # extra AI minutes (added to the allowance)
@@ -68,7 +72,14 @@ CONFIG = {
         "introUpsellHoursBefore": 6,
         "upgradeInviteAfterLesson1": True,
     },
-    "completion": {"minSessionSeconds": 60, "allowManualComplete": True},
+    "completion": {"minSessionSeconds": 45, "allowManualComplete": True},
+    # "Hear How to Say It"  (audio only, ElevenLabs: never starts the Tavus avatar)
+    "tts": {"maxChars": 200, "styles": ["Confident", "Flirtatious", "Playful", "Warm", "Romantic", "Relaxed"],
+            "freeDailyCap": int(os.getenv("RINA_FREE_DAILY_CAP", "300")),
+            "examples": [  # landing page: pre-made, generated once and cached for every visitor
+                {"text": "I was hoping I'd see you again tonight.", "style": "Flirtatious"},
+                {"text": "I was hoping I'd see you again tonight.", "style": "Playful"},
+                {"text": "I was hoping I'd see you again tonight.", "style": "Confident"}]},
 }
 SESSION_GRACE = 20  # seconds of tolerance when charging a session
 
@@ -141,7 +152,27 @@ class RinaPurchase(models.Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
-for _t in (RinaAccess.__table__, RinaProgress.__table__, RinaSession.__table__, RinaEmailSent.__table__, RinaPurchase.__table__):
+class RinaTtsUse(models.Base):
+    """One row per NEW voice demo a logged-in user generated (replays and repeats of the same line+style cost nothing)."""
+    __tablename__ = "rina_tts_use"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    audio_key = Column(String, nullable=False)
+    style = Column(String)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class RinaFreeDemo(models.Base):
+    """Landing page: 1 free custom sentence per visitor (browser id or IP)."""
+    __tablename__ = "rina_free_demo"
+    id = Column(Integer, primary_key=True)
+    ip = Column(String, index=True)
+    anon = Column(String, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+for _t in (RinaAccess.__table__, RinaProgress.__table__, RinaSession.__table__, RinaEmailSent.__table__, RinaPurchase.__table__,
+           RinaTtsUse.__table__, RinaFreeDemo.__table__):
     _t.create(bind=engine, checkfirst=True)
 
 
@@ -169,6 +200,7 @@ Rules:
 - The session has a hard time limit. Begin your wrap-up and summary during the last minute.'''
 
 MODES = {
+    "line": "He wants to practise one specific line.",
     "continue": '''He chose to keep practising the current lesson. Run a fresh round of practice sentences and a new roleplay for this skill.''',
     "real": '''He chose to practise a real dating situation. Ask him to describe it briefly, then roleplay it with him and coach him.''',
     "prepare": '''He wants to prepare for an upcoming date. Ask about the date (who, where, when), then rehearse the opening, conversation and goodbye.''',
@@ -307,7 +339,17 @@ def _get_access(db, user):
     return db.query(RinaAccess).filter(RinaAccess.user_id == user.id).first()
 
 
-def ent_info(a):
+def _pass_start(a):
+    """Start of the current pass = expiry minus the plan's access window (so a re-bought $5 pass starts fresh demos)."""
+    p = _plan(a.plan) or {}
+    return _aware(a.expires_at) - timedelta(hours=p.get("accessHours", 24), seconds=10)  # 10 s slack for DB timestamp rounding
+
+
+def tts_used(db, a):
+    return (db.query(func.count(RinaTtsUse.id)).filter(RinaTtsUse.user_id == a.user_id, RinaTtsUse.created_at >= _pass_start(a)).scalar() or 0)
+
+
+def ent_info(a, db=None):
     """Everything the page needs to know about the user's allowance."""
     if not a:
         return None
@@ -317,10 +359,13 @@ def ent_info(a):
     active = bool(exp and exp > _now())
     lessons = list(range(1, 10)) if p.get("lessons") == "all" else list(p.get("lessons") or [])
     sess_left = None if p.get("maxSessions") is None else max(0, p["maxSessions"] - int(a.sessions_used or 0))
+    tts_max = int(p.get("ttsDemos", 0))
     return {
         "plan": a.plan, "planName": p.get("name", a.plan), "active": active, "expiresAt": _ms(a.expires_at),
-        "remainingSeconds": left, "sessionMaxSeconds": int(p.get("sessionMaxMinutes", 5)) * 60,
-        "sessionsLeft": sess_left, "lessons": lessons, "freeTalk": bool(p.get("freeTalk")),
+        "remainingSeconds": left,
+        "sessionMaxSeconds": int(p.get("sessionMaxSeconds") or int(p.get("sessionMaxMinutes", 5)) * 60),
+        "sessionsLeft": sess_left, "sessionsMax": p.get("maxSessions"), "lessons": lessons, "freeTalk": bool(p.get("freeTalk")),
+        "ttsMax": tts_max, "ttsLeft": (max(0, tts_max - tts_used(db, a)) if db is not None else None),
     }
 
 
@@ -352,6 +397,8 @@ def grant_access(user, plan_key, db, send_mail=True):
         base = max(_aware(a.expires_at), now)
         a.expires_at = base + timedelta(hours=p["accessHours"])
         a.seconds_allowed = int(a.seconds_allowed or 0) + p["liveMinutes"] * 60
+        if plan_key == "intro" and a.plan == "intro":
+            a.sessions_used = 0  # a new $5 pass = 5 fresh live sessions
         if plan_key != "intro":
             a.started_at = a.started_at if a.plan == plan_key and a.started_at else now
     db.commit()
@@ -404,19 +451,26 @@ def _memory_summary(db, user, a):
     return " ".join(bits) or "This is a new student. You have not worked with him before."
 
 
-def _build_context(user, a, db, lesson, mode, max_seconds):
+def _build_context(user, a, db, lesson, mode, max_seconds, line=None):
     if lesson:
         l = PROMPTS[lesson]
         focus = l["instructions"] if mode == "lesson" else (
             f"{MODES[mode]}\nCurrent lesson focus: Lesson {lesson}, {LESSON_TITLES[lesson]}. {l['instructions'].splitlines()[0]}")
+    elif mode == "line":
+        focus = (f"He wants to practise ONE line: \"{(line or {}).get('text', '')}\" in a {(line or {}).get('style', 'Confident').lower()} delivery. "
+                 "Greet him in one short sentence, ask him to say the line, give ONE positive observation and ONE practical correction about "
+                 "his delivery, let him say it again, then play a very short in-character moment using that line and finish with one strength and one priority.")
     else:
         focus = MODES.get(mode, MODES["free"])
+    short = ("\n\nThis is a VERY SHORT session (about one minute). Skip small talk and long introductions, keep every turn to one sentence, "
+             "and finish with one strength and one priority before time runs out." if max_seconds <= 90 else "")
     return "\n\n".join([
         BASE_RULES,
         f"The man's first name is {_first(user)}.",
         f"What you already know about him: {_memory_summary(db, user, a)}",
         focus,
-        f"This session lasts about {max(1, round(max_seconds / 60))} minutes in total.",
+        (f"This session lasts about {max(1, round(max_seconds / 60))} minutes in total." if max_seconds > 90
+         else f"This session lasts {max_seconds} seconds in total.") + short,
     ])
 
 
@@ -648,6 +702,107 @@ def sweep_overdue(db, user_id=None):
 
 
 # ════════════════════════════════════════════════════════════════════════════
+#  "HEAR HOW TO SAY IT"  (ElevenLabs, audio only. NEVER touches Tavus.)
+# ════════════════════════════════════════════════════════════════════════════
+_TTS_DIR = os.getenv("RINA_TTS_DIR", "rina_tts_cache")
+# stability low = more expression; style high = more emotion (eleven_multilingual_v2 / flash settings)
+_VOICE = {
+    "Confident":   {"stability": 0.55, "similarity_boost": 0.8, "style": 0.35},
+    "Flirtatious": {"stability": 0.35, "similarity_boost": 0.8, "style": 0.65},
+    "Playful":     {"stability": 0.30, "similarity_boost": 0.8, "style": 0.70},
+    "Warm":        {"stability": 0.50, "similarity_boost": 0.8, "style": 0.40},
+    "Romantic":    {"stability": 0.40, "similarity_boost": 0.8, "style": 0.55},
+    "Relaxed":     {"stability": 0.65, "similarity_boost": 0.8, "style": 0.20},
+}
+# only used when ELEVENLABS_MODEL is an eleven_v3 model (understands audio tags)
+_V3_TAG = {"Confident": "[confident]", "Flirtatious": "[flirtatious]", "Playful": "[playful]",
+           "Warm": "[warmly]", "Romantic": "[softly, romantic]", "Relaxed": "[relaxed]"}
+
+
+def _clean_sentence(s):
+    s = " ".join(str(s or "").split())
+    if not s:
+        _err(400, "empty")
+    if len(s) > CONFIG["tts"]["maxChars"]:
+        _err(400, "too_long")
+    return s
+
+
+def _clean_style(s):
+    if s not in CONFIG["tts"]["styles"]:
+        _err(400, "bad_style")
+    return s
+
+
+def _audio_key(text, style):
+    model = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+    voice = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
+    return hashlib.sha256(f"{voice}|{model}|{style}|{text}".encode()).hexdigest()[:40]
+
+
+def _audio_path(key):
+    return os.path.join(_TTS_DIR, key + ".mp3")
+
+
+def _moderated_ok(text):
+    """Cheap safety check (OpenAI moderation is free). Fails open so a network error never blocks a paying user."""
+    k = os.getenv("OPENAI_API_KEY")
+    if not k:
+        return True
+    try:
+        with httpx.Client(timeout=8) as c:
+            r = c.post("https://api.openai.com/v1/moderations", headers={"Authorization": f"Bearer {k}"},
+                       json={"model": "omni-moderation-latest", "input": text})
+        if r.status_code >= 300:
+            return True
+        res = r.json()["results"][0]
+        cat = res.get("categories", {})
+        return not (cat.get("sexual/minors") or cat.get("sexual") or cat.get("hate") or cat.get("harassment/threatening")
+                    or cat.get("violence") or cat.get("self-harm"))
+    except Exception:
+        return True
+
+
+def eleven_synthesize(text, style):
+    key = os.getenv("ELEVENLABS_API_KEY")
+    if not key:
+        raise RuntimeError("ELEVENLABS_API_KEY missing")
+    model = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+    voice = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
+    body = {"text": (_V3_TAG[style] + " " + text) if model.startswith("eleven_v3") else text, "model_id": model,
+            "voice_settings": dict(_VOICE[style], use_speaker_boost=True)}
+    with httpx.Client(timeout=40) as c:
+        r = c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
+                   headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"}, json=body)
+    if r.status_code >= 300 or not r.content:
+        raise RuntimeError(f"elevenlabs {r.status_code}: {r.text[:200]}")
+    return r.content
+
+
+def get_audio(text, style):
+    """Returns (mp3 bytes, was_cached). Same line + style + voice is generated once, then served from disk."""
+    key = _audio_key(text, style)
+    path = _audio_path(key)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return f.read(), True, key
+    data = eleven_synthesize(text, style)
+    try:
+        os.makedirs(_TTS_DIR, exist_ok=True)
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+    except Exception as e:
+        print(f"[rina] tts cache write: {e}")
+    return data, False, key
+
+
+def _ip(request):
+    fwd = request.headers.get("x-forwarded-for")
+    return (fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "")) or "?"
+
+
+# ════════════════════════════════════════════════════════════════════════════
 #  EMAIL ORCHESTRATION  (the email designs live in email_service.py)
 # ════════════════════════════════════════════════════════════════════════════
 def _email():
@@ -787,9 +942,10 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         j = _json(last.summary, {})
         if not j.get("empty"):
             fb = {"didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", ""), "lesson": last.lesson}
-    return {"user": {"name": user.name, "email": user.email}, "ent": ent_info(a), "progress": prog, "plans": _plans_public(),
+    return {"user": {"name": user.name, "email": user.email}, "ent": ent_info(a, db), "progress": prog, "plans": _plans_public(),
             "topUp": CONFIG["topUp"], "consent": bool(a and a.consent_at), "goals": (a.goals if a else "") or "",
-            "lastFeedback": fb, "devGrant": os.getenv("RINA_DEV_GRANT") == "1"}
+            "lastFeedback": fb, "devGrant": os.getenv("RINA_DEV_GRANT") == "1",
+            "tts": {"maxChars": CONFIG["tts"]["maxChars"], "styles": CONFIG["tts"]["styles"]}}
 
 
 class ProgressIn(BaseModel):
@@ -854,6 +1010,8 @@ class StartIn(BaseModel):
     lesson: Optional[int] = None
     mode: Optional[str] = None
     consent: bool = False
+    sentence: Optional[str] = None  # "Practice with Rina" from the voice-demo box
+    style: Optional[str] = None
 
 
 @router.post("/session/start")
@@ -867,6 +1025,11 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         _err(400, "bad_request")
     if mode == "lesson" and not lesson:
         _err(400, "bad_request")
+    line = None
+    if b.sentence:
+        mode, lesson = "line", None
+        style = b.style if b.style in CONFIG["tts"]["styles"] else "Confident"
+        line = {"text": _clean_sentence(b.sentence), "style": style}
     a = _get_access(db, user)
     if not a:
         _err(403, "no_access")
@@ -880,16 +1043,19 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         _err(403, "no_access")
     if lesson and lesson not in info["lessons"]:
         _err(403, "locked")
-    if mode not in GUIDED and not info["freeTalk"]:
+    if mode not in GUIDED and mode != "line" and not info["freeTalk"]:
         _err(403, "plan_limit")
     if db.query(RinaSession).filter(RinaSession.user_id == user.id, RinaSession.status.in_(["active", "starting"])).first():
         _err(409, "session_active")
     if info["sessionsLeft"] == 0:
         _err(403, "no_sessions")
-    if info["remainingSeconds"] < 60:
+    capped = info["sessionsLeft"] is not None  # session-count plans (the $5 pass): the counter is the limit, not minutes
+    if not capped and info["remainingSeconds"] < 60:
         _err(403, "no_minutes")
     until_expiry = int((_aware(a.expires_at) - _now()).total_seconds())
-    max_sec = max(60, min(info["remainingSeconds"], info["sessionMaxSeconds"], until_expiry))
+    if until_expiry < 15:
+        _err(403, "no_access")
+    max_sec = min(info["sessionMaxSeconds"], until_expiry) if capped else max(60, min(info["remainingSeconds"], info["sessionMaxSeconds"], until_expiry))
     sid = str(uuid.uuid4())
     s = RinaSession(id=sid, user_id=user.id, lesson=lesson, mode=mode, status="starting", max_seconds=max_sec)
     db.add(s)
@@ -897,10 +1063,10 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
     if lesson and not db.query(RinaProgress).filter_by(user_id=user.id, lesson=lesson).first():
         db.add(RinaProgress(user_id=user.id, lesson=lesson, status="in_progress", exercises="{}"))
     db.commit()
-    context = _build_context(user, a, db, lesson, mode, max_sec)
+    context = _build_context(user, a, db, lesson, mode, max_sec, line)
     greeting = PROMPTS[lesson]["greeting"] if mode == "lesson" else None
     try:
-        cid, url = tavus_start(context, greeting, max_sec, f"{_first(user)} - {'Lesson ' + str(lesson) if lesson else 'Free talk'}")
+        cid, url = tavus_start(context, greeting, max_sec, f"{_first(user)} - {'Lesson ' + str(lesson) if lesson else ('Line practice' if line else 'Free talk')}")
         if not url:
             raise RuntimeError("no conversation url")
     except Exception as e:
@@ -911,7 +1077,7 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         _err(502, "avatar_unavailable")
     s.status, s.started_at, s.conversation_id, s.url = "active", _now(), cid, url
     db.commit()
-    t = threading.Timer(max_sec + SESSION_GRACE, end_session, args=(sid,))  # hard stop even if the browser is closed
+    t = threading.Timer(max_sec + (5 if max_sec <= 90 else SESSION_GRACE), end_session, args=(sid,))  # hard stop even if the browser is closed
     t.daemon = True
     t.start()
     _timers[sid] = t
@@ -1011,3 +1177,87 @@ async def stripe_webhook(request: Request, stripe_signature: str = Header(None),
     if user:
         _apply_purchase(db, user, pu)
     return {"ok": True}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  VOICE DEMO ENDPOINTS
+# ════════════════════════════════════════════════════════════════════════════
+class TtsIn(BaseModel):
+    sentence: str
+    style: str
+
+
+def _audio_json(data, cached, **extra):
+    return dict({"audio": base64.b64encode(data).decode(), "cached": cached, "mime": "audio/mpeg"}, **extra)
+
+
+@router.post("/tts")
+def tts(b: TtsIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Logged-in, paid users. Costs 1 of the pass's demos, unless this exact line + style was already generated in this pass."""
+    text, style = _clean_sentence(b.sentence), _clean_style(b.style)
+    a = _get_access(db, user)
+    info = ent_info(a, db) if a else None
+    if not info or not info["active"]:
+        _err(403, "no_access")
+    key = _audio_key(text, style)
+    repeat = db.query(RinaTtsUse).filter(RinaTtsUse.user_id == user.id, RinaTtsUse.audio_key == key,
+                                         RinaTtsUse.created_at >= _pass_start(a)).first()
+    if not repeat and info["ttsLeft"] <= 0:
+        _err(403, "no_demos")
+    if not repeat and not _moderated_ok(text):
+        _err(400, "not_allowed")
+    try:
+        data, cached, key = get_audio(text, style)
+    except Exception as e:
+        print(f"[rina] tts failed: {e}")
+        _err(502, "tts_unavailable")  # nothing is charged on failure
+    if not repeat:
+        db.add(RinaTtsUse(user_id=user.id, audio_key=key, style=style))
+        db.commit()
+    left = max(0, info["ttsLeft"] - (0 if repeat else 1))
+    return _audio_json(data, cached, left=left, max=info["ttsMax"])
+
+
+class FreeIn(BaseModel):
+    sentence: Optional[str] = None
+    style: Optional[str] = None
+    example: Optional[int] = None
+    anon: Optional[str] = None
+
+
+@router.post("/tts/free")
+def tts_free(b: FreeIn, request: Request, db: Session = Depends(get_db)):
+    """Landing page, no login: the 3 pre-made examples (cached, ~zero cost) + ONE free custom sentence per visitor."""
+    if b.example is not None:
+        ex = CONFIG["tts"]["examples"]
+        if not (0 <= b.example < len(ex)):
+            _err(400, "bad_request")
+        try:
+            data, cached, _k = get_audio(ex[b.example]["text"], ex[b.example]["style"])
+        except Exception as e:
+            print(f"[rina] free example failed: {e}")
+            _err(502, "tts_unavailable")
+        return _audio_json(data, cached, custom=False)
+    text, style = _clean_sentence(b.sentence), _clean_style(b.style)
+    ip, anon = _ip(request), (b.anon or "")[:64]
+    q = db.query(RinaFreeDemo).filter((RinaFreeDemo.ip == ip) | ((RinaFreeDemo.anon == anon) if anon else False))
+    if q.first():
+        _err(402, "free_used")
+    since = _now() - timedelta(hours=24)
+    if (db.query(func.count(RinaFreeDemo.id)).filter(RinaFreeDemo.created_at >= since).scalar() or 0) >= CONFIG["tts"]["freeDailyCap"]:
+        _err(402, "free_used")
+    if not _moderated_ok(text):
+        _err(400, "not_allowed")
+    try:
+        data, cached, _k = get_audio(text, style)
+    except Exception as e:
+        print(f"[rina] free tts failed: {e}")
+        _err(502, "tts_unavailable")
+    db.add(RinaFreeDemo(ip=ip, anon=anon))
+    db.commit()
+    return _audio_json(data, cached, custom=True)
+
+
+@router.get("/tts/examples")
+def tts_examples():
+    return {"examples": CONFIG["tts"]["examples"], "maxChars": CONFIG["tts"]["maxChars"], "styles": CONFIG["tts"]["styles"]}
