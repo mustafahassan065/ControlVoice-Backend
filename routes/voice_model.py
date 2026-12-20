@@ -1,4 +1,19 @@
+"""
+Voice Control AI: "How should I say this?"  (audio-only speech modelling)         routes/voice_model.py   router prefix: /voice-model
 
+main.py:   from routes import voice_model      app.include_router(voice_model.router)
+env:       ELEVENLABS_API_KEY   (text-to-speech)
+           OPENAI_API_KEY       (already exists; used for the small sentence-interpretation model + free moderation)
+           STRIPE_SECRET_KEY    (restricted key: Checkout Sessions = read, Subscriptions = write, Customers = read)
+knowledge:  voice_playbook.md + voice_examples.json  (same folder as this file; the Voice Control book's methodology. Edit them, no code change needed)
+elevenlabs key permissions: Text to Speech (required) + Voices: read (optional; lets the code replace a missing voice automatically)
+optional:  ELEVENLABS_MODEL (default eleven_multilingual_v2), VM_USD_PER_CREDIT (default 0.0003 = $0.30 per 1,000 credits, only for the cost log),
+           VM_FREE_DAILY_GENS (default 400, max free demos per day for the whole site), VM_CACHE_DIR (default ./vm_cache),
+           CRON_SECRET (protects /voice-model/stats)
+
+No Tavus, no avatar, no video, no microphone, no speech recognition. Free: 2 sentences per LOGGED-IN user (counted per account, not per browser or IP).
+Paid (weekly $4.99 / monthly $9.99 via Stripe Payment Links): 1,000 characters per day, unlimited replays (replays never reach the server).
+"""
 import base64
 import hashlib
 import html as _html
@@ -72,6 +87,7 @@ PLAYBOOK_PATH = os.getenv("VM_PLAYBOOK", str(Path(__file__).resolve().parent / "
 EXAMPLES_PATH = os.getenv("VM_EXAMPLES", str(Path(__file__).resolve().parent / "voice_examples.json"))
 
 CACHE_DIR = os.getenv("VM_CACHE_DIR", "vm_cache")
+PAUSE_MIN_WORDS = 14          # shorter sentences never get an extra pause
 
 
 # ══════════════════════════════════════════════════ TABLES ══════════════════════════════════════════════════
@@ -264,7 +280,13 @@ TASK. A user typed ONE English sentence. Never change, add or remove any word.
 2. Choose the communication context from this list and follow its desired vocal impression:
 {ctxlist}
 {ctxrule}
-3. Design the delivery with the method: emotional tone, logical stress (at most 3 words), strategic pauses (at most 3), pitch movement and range, tempo, energy and the ending intonation.
+3. Design the delivery with the method: emotional tone, logical stress, pitch movement and range, tempo, energy and the ending intonation.
+MINIMAL INTERVENTION (very important): analyse every sentence, but intervene only when linguistically justified. Natural connected speech comes first; the speech model already produces natural rhythm and fluency.
+- Short conversational sentences (under 14 words): "pauses" must be [] and "stress" at most 1 word. Never split a sentence into fragments.
+- Longer sentences: at most ONE pause, and only after a word that already ends with a comma, semicolon or colon.
+- Never add commas, ellipses, dashes or pause marks. The sentence is spoken as one continuous utterance.
+- Put your effort into choosing the right voice, emotional tone, tempo and energy, and into understanding the thought groups and the communicative intention.
+The annotated examples below show the method's notation; in the real audio their pauses and stress marks are applied only under the rules above.
 4. Choose the voice. {voicerule}
 {voices}
 
@@ -277,8 +299,8 @@ Return ONLY valid JSON:
  "intensity": number 0.0-1.0 (vocal energy: 0 = very calm, 1 = very expressive),
  "tempo": "slow" | "medium" | "fast",
  "pitch_variation": number 0.0-1.0 (0 = flat and controlled, 1 = very melodic),
- "stress": [ the exact words (as typed) that carry the logical stress, at most 3 ],
- "pauses": [ {{"after_word": the exact word (as typed) after which to pause, "length": "short" | "medium" | "long"}} ],
+ "stress": [ the exact words (as typed) that carry the logical stress, at most 1 for short sentences and at most 3 for long ones ],
+ "pauses": [ {{"after_word": the exact word (as typed) after which to pause, "length": "short" | "medium" | "long"}} ]   (usually empty []),
  "ending": "falling" | "rising" | "level",
  "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[calmly]" "[confidently]" "[firmly]",
  "performance": the sentence written with CAPITALS for stress, … for pauses and ↓ or ↑ at the end
@@ -355,7 +377,16 @@ def _finish(d, ctx, vc, text=""):
             i = None
         if i is not None:
             ps.append({"after_word": i, "length": q.get("length") if q.get("length") in ("short", "medium", "long") else "medium"})
-    d["pauses"] = ps
+    # server-side guarantee: no extra pauses in short sentences; at most one, only at punctuation the sentence already has
+    keep = []
+    if len(words) >= PAUSE_MIN_WORDS:
+        for q in ps:
+            if words[q["after_word"]].rstrip()[-1:] in ",;:":
+                keep = [q]
+                break
+    d["pauses"] = keep
+    if len(words) < PAUSE_MIN_WORDS:
+        d["stress"] = d["stress"][:1]
     if d.get("ending") not in ("falling", "rising", "level"):
         d["ending"] = "falling"
     d["performance"] = str(d.get("performance") or "")[:300]
@@ -399,37 +430,40 @@ def _interpret(text, ctx="auto", vc="auto"):
 
 
 def _shape(text, interp, model):
-    """Turns the interpretation into (text for ElevenLabs, voice_settings). The WORDS are never changed:
-    only pause markers are added and, for eleven_v3 only, a delivery tag and capitals on the stressed words."""
+    """Turns the interpretation into (text for ElevenLabs, voice_settings). The sentence is sent as ONE continuous utterance and the
+    WORDS are never changed. By default nothing is inserted: no commas, ellipses, dashes or capitals. Only (a) one short <break> in a LONG
+    sentence on the standard model, at a punctuation mark that is already there, and (b) for eleven_v3 one emotional delivery tag
+    (turn off with VM_TAGS=0). Capitals for stress are off unless VM_STRESS_CAPS=1 (eleven_v3 only)."""
     words = text.split(" ")
-    pauses = {}
-    for p in (interp.get("pauses") or [])[:3]:
-        try:
-            i, ln = int(p.get("after_word")), p.get("length")
-        except Exception:
-            continue
-        if 0 <= i < len(words) - 1:
-            pauses[i] = {"short": 0.3, "medium": 0.5, "long": 0.8}.get(ln, 0.5)
     v3 = model.startswith("eleven_v3")
-    stress = {i for i in (interp.get("stress") or []) if isinstance(i, int) and 0 <= i < len(words)}
     out = []
+    pause = {}
+    if not v3:
+        for p in (interp.get("pauses") or [])[:1]:
+            try:
+                i = int(p.get("after_word"))
+            except Exception:
+                continue
+            if len(words) >= PAUSE_MIN_WORDS and 0 <= i < len(words) - 1 and words[i].rstrip()[-1:] in ",;:":
+                pause[i] = {"short": 0.2, "medium": 0.3, "long": 0.4}.get(p.get("length"), 0.3)
+    caps = v3 and os.getenv("VM_STRESS_CAPS") == "1"
+    stress = {i for i in (interp.get("stress") or []) if isinstance(i, int) and 0 <= i < len(words)}
     for i, w in enumerate(words):
-        out.append(w.upper() if (v3 and i in stress and len(w.strip(".,!?;:'\"")) > 1) else w)
-        if i in pauses:
-            out.append("..." if v3 else f'<break time="{pauses[i]:.1f}s" />')
+        out.append(w.upper() if (caps and i in stress and len(w.strip(".,!?;:'\"")) > 1) else w)
+        if i in pause:
+            out.append(f'<break time="{pause[i]:.1f}s" />')
     shaped = " ".join(out)
-    if v3:
+    if v3 and os.getenv("VM_TAGS", "1") != "0":
         shaped = f"{interp.get('tag', '[calmly]')} {shaped}"
     inten = float(interp.get("intensity", 0.45))
     pitch = float(interp.get("pitch_variation", 0.45))
-    stability = round(max(0.3, min(0.85, 0.80 - 0.45 * inten - 0.2 * (pitch - 0.5))), 2)   # steadier voice for calm, authoritative delivery
+    stability = round(max(0.3, min(0.85, 0.80 - 0.45 * inten - 0.2 * (pitch - 0.5))), 2)
     if v3:
         mix = (inten + pitch) / 2
         stability = 0.0 if mix > 0.66 else 0.5 if mix > 0.2 else 1.0     # v3 accepts 0.0 (creative) / 0.5 (natural) / 1.0 (robust)
-    # style stays moderate: a high style exaggerates and can sound sharp or theatrical
     settings = {"stability": stability, "similarity_boost": 0.8, "style": round(0.10 + 0.45 * inten, 2), "use_speaker_boost": True}
     speed = {"slow": 0.92, "medium": 1.0, "fast": 1.06}.get(interp.get("tempo"), 1.0)
-    if not v3:
+    if not v3 and speed != 1.0:
         settings["speed"] = speed
     return shaped, settings
 
@@ -474,45 +508,60 @@ def _voice_ids():
         return _vr["map"]
 
 
-def _synthesize(text, interp):
+class _VoiceMissing(RuntimeError):
+    pass
+
+
+def _tts(shaped, voice, model, settings):
+    """One ElevenLabs request for the whole utterance (cached on disk). Returns (mp3, cached, credits)."""
     key = os.getenv("ELEVENLABS_API_KEY")
     if not key:
         raise RuntimeError("ELEVENLABS_API_KEY missing")
-    model = os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+    path = os.path.join(CACHE_DIR, "a_" + _hash(json.dumps([shaped, voice, model, settings], sort_keys=True)) + ".mp3")
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return f.read(), True, 0.0
+    print(f"[voice-model] ElevenLabs request: model={model} voice={voice} settings={json.dumps(settings)} text={json.dumps(shaped, ensure_ascii=False)}")
+    with httpx.Client(timeout=45) as c:
+        r = c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
+                   headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+                   json={"text": shaped, "model_id": model, "voice_settings": settings})
+    if r.status_code in (400, 404) and "voice" in r.text.lower():
+        raise _VoiceMissing(f"elevenlabs {r.status_code}: {r.text[:200]}")
+    if r.status_code >= 300 or not r.content:
+        raise RuntimeError(f"elevenlabs {r.status_code}: {r.text[:300]}")
+    try:
+        credits = float(r.headers.get("character-cost") or len(shaped))
+    except Exception:
+        credits = float(len(shaped))
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(path + ".tmp", "wb") as f:
+            f.write(r.content)
+        os.replace(path + ".tmp", path)
+    except Exception as e:
+        print(f"[voice-model] cache write: {e}")
+    return r.content, False, credits
+
+
+def _model():
+    return os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
+
+
+def _synthesize(text, interp):
+    model = _model()
     ids = _voice_ids()
     gender = VOICES[interp["voice"]]["gender"]
     order = [interp["voice"]] + [k for k, v in VOICES.items() if v["gender"] == gender and k != interp["voice"]][:2]
     shaped, settings = _shape(text, interp, model)
     last = ""
     for vk in order:
-        voice = ids.get(vk) or VOICES[vk]["id"]
-        cache_key = _hash(json.dumps([text, voice, model, shaped, settings], sort_keys=True))
-        path = os.path.join(CACHE_DIR, "a_" + cache_key + ".mp3")
-        if os.path.exists(path):
-            with open(path, "rb") as f:
-                return f.read(), True, 0.0, model
-        with httpx.Client(timeout=45) as c:
-            r = c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
-                       headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
-                       json={"text": shaped, "model_id": model, "voice_settings": settings})
-        if r.status_code in (400, 404) and "voice" in r.text.lower():
-            last = f"voice {vk}: elevenlabs {r.status_code}: {r.text[:200]}"
+        try:
+            audio, cached, credits = _tts(shaped, ids.get(vk) or VOICES[vk]["id"], model, settings)
+            return audio, cached, credits, model
+        except _VoiceMissing as e:
+            last = f"voice {vk}: {e}"
             print(f"[voice-model] {last}; trying another {gender} voice")
-            continue
-        if r.status_code >= 300 or not r.content:
-            raise RuntimeError(f"elevenlabs {r.status_code}: {r.text[:300]}")
-        try:
-            credits = float(r.headers.get("character-cost") or len(shaped))
-        except Exception:
-            credits = float(len(shaped))
-        try:
-            os.makedirs(CACHE_DIR, exist_ok=True)
-            with open(path + ".tmp", "wb") as f:
-                f.write(r.content)
-            os.replace(path + ".tmp", path)
-        except Exception as e:
-            print(f"[voice-model] cache write: {e}")
-        return r.content, False, credits, model
     raise RuntimeError(last or "no voice available")
 
 
@@ -843,3 +892,35 @@ def samples(secret: str = "", text: str = "I have a plan to save this project.",
     return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <style>body{{font:16px system-ui;max-width:760px;margin:24px auto;padding:0 14px}}.r{{padding:12px 0;border-bottom:1px solid #ddd}}audio{{width:100%;margin-top:6px}}code{{display:block;background:#f4f4f4;padding:8px;border-radius:6px;white-space:pre-wrap}}</style>
 <h2>Voice comparison</h2><p><b>{_html.escape(text)}</b></p><code>{plan}</code>{''.join(rows)}""")
+
+
+# ═══════════════════════════════ SAMPLE A vs SAMPLE B (you only) ═══════════════════════════════
+@router.get("/compare", response_class=HTMLResponse)
+def compare(secret: str = "", text: str = "I was hoping to see you again tonight.", ctx: str = "auto", voice: str = "auto"):
+    """Open /voice-model/compare?secret=<CRON_SECRET>&text=...&ctx=romantic&voice=female
+    Sample A = the original sentence straight to ElevenLabs. Sample B = the same sentence after Voice Control AI.
+    Same voice, same model, same settings. The exact request sent for each is shown under its player."""
+    sec = os.getenv("CRON_SECRET")
+    if not sec or secret != sec:
+        _err(403, "forbidden")
+    text = " ".join(text.split())[:CONFIG["maxChars"]] or "I was hoping to see you again tonight."
+    c, v = _opts(ctx, voice)
+    interp, _ = _interpret(text, c, v)
+    model = _model()
+    vid = _voice_ids().get(interp["voice"]) or VOICES[interp["voice"]]["id"]
+    shaped, settings = _shape(text, interp, model)
+    boxes = []
+    for label, body in (("Sample A: original sentence directly through ElevenLabs", text), ("Sample B: processed by Voice Control AI", shaped)):
+        req = {"voice_id": vid, "model_id": model, "text": body, "voice_settings": settings}
+        try:
+            audio, _c2, _cr = _tts(body, vid, model, settings)
+            player = f'<audio controls src="data:audio/mpeg;base64,{base64.b64encode(audio).decode()}"></audio>'
+        except Exception as e:
+            player = f"<em>failed: {_html.escape(str(e)[:200])}</em>"
+        boxes.append(f"<h3>{_html.escape(label)}</h3>{player}<code>{_html.escape(json.dumps(req, indent=1, ensure_ascii=False))}</code>")
+    plan = {k: interp.get(k) for k in ("context", "intention", "emotion", "voice", "tempo", "intensity", "pitch_variation", "stress", "pauses", "ending", "performance")}
+    same = "<p><b>The intelligence decided no change to the text was needed, so A and B are the same request.</b> The difference then comes from voice choice and settings.</p>" if shaped == text else ""
+    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{{font:16px system-ui;max-width:780px;margin:24px auto;padding:0 14px}}audio{{width:100%}}code{{display:block;background:#f4f4f4;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:13px;margin:6px 0 18px}}</style>
+<h2>Sample A and Sample B</h2><p>Voice: <b>{_html.escape(VOICES[interp['voice']]['name'])}</b> ({_html.escape(vid)}) · model: <b>{_html.escape(model)}</b></p>{same}{''.join(boxes)}
+<h3>Delivery plan from the intelligence</h3><code>{_html.escape(json.dumps(plan, indent=1, ensure_ascii=False))}</code>""")
