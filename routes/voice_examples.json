@@ -1,0 +1,532 @@
+[
+ {
+  "sentence": "I have a plan to save this project.",
+  "context": "business",
+  "intention": "demonstrate leadership and offer a solution",
+  "tone": "calm, confident, reassuring",
+  "tempo": "moderate",
+  "stress": [
+   "plan",
+   "save"
+  ],
+  "pauses": [
+   "plan"
+  ],
+  "ending": "falling",
+  "performance": "I have a PLAN… to SAVE this project. ↓",
+  "source": "client example"
+ },
+ {
+  "sentence": "I hope to see you again tonight.",
+  "context": "romantic",
+  "intention": "express attraction and genuine interest",
+  "tone": "warm, intimate, relaxed",
+  "tempo": "slightly slower",
+  "stress": [
+   "see",
+   "again"
+  ],
+  "pauses": [
+   "hope"
+  ],
+  "ending": "falling",
+  "performance": "I hope… to SEE you AGAIN tonight. ↓",
+  "source": "client example"
+ },
+ {
+  "sentence": "Strong habits create lasting results.",
+  "context": "business",
+  "intention": "establish authority from the first syllable",
+  "tone": "grounded, supported",
+  "tempo": "moderate",
+  "stress": [
+   "Strong"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "STRONG habits create lasting results. ↓ (pitch descends on results)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "Discipline determines success.",
+  "context": "business",
+  "intention": "close the thought with certainty",
+  "tone": "steady, grounded",
+  "tempo": "moderate",
+  "stress": [],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Discipline determines success. ↓ (gradual descent, finish lower than you began)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "Change is difficult, but progress is reliable.",
+  "context": "business",
+  "intention": "contrast without drama",
+  "tone": "calm, balanced",
+  "tempo": "moderate",
+  "stress": [
+   "but"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Change is difficult, BUT progress is reliable. ↓ (slight lift on but, steady intensity)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "Focus creates momentum.",
+  "context": "business",
+  "intention": "give one word presence",
+  "tone": "controlled, narrow pitch",
+  "tempo": "moderate",
+  "stress": [
+   "Focus"
+  ],
+  "pauses": [
+   "Focus"
+  ],
+  "ending": "falling",
+  "performance": "FOCUS… creates momentum. ↓",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "Act quickly, adjust intelligently, continue forward.",
+  "context": "business",
+  "intention": "controlled acceleration",
+  "tone": "brisk but controlled",
+  "tempo": "slightly faster",
+  "stress": [
+   "quickly",
+   "forward"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Act quickly, adjust intelligently, continue FORWARD. ↓ (firm downward end)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "People improve when expectations are clear.",
+  "context": "business",
+  "intention": "warm authority",
+  "tone": "grounded with gentle warmth",
+  "tempo": "moderate",
+  "stress": [
+   "People",
+   "clear"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "PEOPLE improve when expectations are CLEAR. ↓ (warmth on people)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "This is how progress is built.",
+  "context": "business",
+  "intention": "a complete, decisive thought",
+  "tone": "grounded, quiet authority",
+  "tempo": "moderate",
+  "stress": [
+   "built"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "This is how progress is BUILT. ↓ (built lands lower, then silence)",
+  "source": "book exercise (Tracy)"
+ },
+ {
+  "sentence": "Every decision deserves careful judgment.",
+  "context": "negotiation",
+  "intention": "stay steady under pressure",
+  "tone": "composed, controlled",
+  "tempo": "slow",
+  "stress": [],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Every decision deserves careful judgment. ↓ (stable pitch, no lift for emphasis)",
+  "source": "book exercise (Lagarde)"
+ },
+ {
+  "sentence": "In situations like this, careful judgment is essential.",
+  "context": "negotiation",
+  "intention": "think without losing control",
+  "tone": "composed, thoughtful",
+  "tempo": "slow",
+  "stress": [
+   "careful"
+  ],
+  "pauses": [
+   "this"
+  ],
+  "ending": "falling",
+  "performance": "In situations like this… CAREFUL judgment is essential. ↓ (thoughtful pause, not uncertain)",
+  "source": "book exercise (Lagarde)"
+ },
+ {
+  "sentence": "Standards should remain consistent.",
+  "context": "negotiation",
+  "intention": "certainty without argument",
+  "tone": "even, unemotional",
+  "tempo": "slow",
+  "stress": [],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Standards should remain consistent. ↓ (as if the decision is already made)",
+  "source": "book exercise (Lagarde)"
+ },
+ {
+  "sentence": "Every decision should be applied fairly.",
+  "context": "negotiation",
+  "intention": "end with quiet confidence",
+  "tone": "calm, reduced energy",
+  "tempo": "slow",
+  "stress": [
+   "fairly"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Every decision should be applied FAIRLY. ↓ (pitch descends on fairly)",
+  "source": "book exercise (Lagarde)"
+ },
+ {
+  "sentence": "Our responsibility is to remain focused on finding a practical solution for everyone involved.",
+  "context": "negotiation",
+  "intention": "calm authority under pressure",
+  "tone": "composed, persuasive without force",
+  "tempo": "slow",
+  "stress": [
+   "focused",
+   "practical solution"
+  ],
+  "pauses": [
+   "responsibility"
+  ],
+  "ending": "falling",
+  "performance": "Our RESPONSIBILITY… is to remain FOCUSED on finding a PRACTICAL SOLUTION for everyone involved. ↓",
+  "source": "book exercise (Lagarde)"
+ },
+ {
+  "sentence": "Today we're unveiling a new idea.",
+  "context": "presentation",
+  "intention": "reveal an idea without selling it",
+  "tone": "curious, contained, optimistic",
+  "tempo": "moderate",
+  "stress": [
+   "new idea"
+  ],
+  "pauses": [
+   "Today"
+  ],
+  "ending": "falling",
+  "performance": "Today… we're unveiling a NEW IDEA. ↓ (narrow pitch, curiosity not excitement)",
+  "source": "book exercise (Jobs)"
+ },
+ {
+  "sentence": "We want to do something new.",
+  "context": "presentation",
+  "intention": "speak belief, not persuasion",
+  "tone": "slow, certain",
+  "tempo": "slow",
+  "stress": [
+   "new"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "We want to do something NEW. ↓ (slower; no questioning lift)",
+  "source": "book exercise (Jobs)"
+ },
+ {
+  "sentence": "This project has taught us something valuable.",
+  "context": "presentation",
+  "intention": "share a lesson with steady presence",
+  "tone": "steady, conversational but full",
+  "tempo": "moderate",
+  "stress": [
+   "taught",
+   "valuable"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "This project has TAUGHT us something VALUABLE. ↓ (volume steady, energy in shape not push)",
+  "source": "book exercise (Jobs)"
+ },
+ {
+  "sentence": "There is a proposal I've been developing which has real potential.",
+  "context": "interview",
+  "intention": "introduce an idea credibly",
+  "tone": "assured, approachable",
+  "tempo": "moderate",
+  "stress": [
+   "proposal",
+   "potential"
+  ],
+  "pauses": [
+   "developing"
+  ],
+  "ending": "falling",
+  "performance": "There is a PROPOSAL I've been developing… which has real POTENTIAL. ↓ (gentle rise on proposal, steady loudness)",
+  "source": "book exercise (confidence chapter)"
+ },
+ {
+  "sentence": "Good morning, everyone, I'm glad you're here.",
+  "context": "interview",
+  "intention": "open warmly and sound engaged",
+  "tone": "warm, lifted, inclusive",
+  "tempo": "moderate",
+  "stress": [
+   "morning",
+   "glad"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Good MORNING, everyone, I'm GLAD you're here. ↓",
+  "source": "book exercise (enthusiasm chapter)"
+ },
+ {
+  "sentence": "I'd be glad to walk you through my experience.",
+  "context": "interview",
+  "intention": "sound competent and approachable",
+  "tone": "composed, warm",
+  "tempo": "moderate",
+  "stress": [
+   "glad",
+   "experience"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I'd be GLAD to walk you through my EXPERIENCE. ↓",
+  "source": "draft from the method's principles (replace with the client's own example)"
+ },
+ {
+  "sentence": "Sarah, it's so good to see you today.",
+  "context": "friendly",
+  "intention": "make the person feel celebrated",
+  "tone": "warm, musical",
+  "tempo": "moderate",
+  "stress": [
+   "Sarah",
+   "good"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "SARAH, it's so GOOD to see you today. ↓ (smooth musical close on today)",
+  "source": "book exercise (enthusiasm chapter)"
+ },
+ {
+  "sentence": "You have to try this, it's absolutely amazing.",
+  "context": "friendly",
+  "intention": "persuade with delight",
+  "tone": "excited, tumbling rhythm",
+  "tempo": "slightly faster",
+  "stress": [
+   "absolutely",
+   "amazing"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "You have to TRY this, it's ABSOLUTELY AMAZING! ↓",
+  "source": "book exercise (enthusiasm chapter)"
+ },
+ {
+  "sentence": "Wow, I can't believe this is happening.",
+  "context": "friendly",
+  "intention": "express surprise",
+  "tone": "astonished, spontaneous",
+  "tempo": "slightly faster",
+  "stress": [
+   "Wow",
+   "believe"
+  ],
+  "pauses": [
+   "Wow"
+  ],
+  "ending": "falling",
+  "performance": "WOW… I can't BELIEVE this is happening. ↓ (pitch leap on Wow, short bursts)",
+  "source": "book exercise (enthusiasm chapter)"
+ },
+ {
+  "sentence": "Let's put this behind us and move forward together.",
+  "context": "friendly",
+  "intention": "reconcile warmly",
+  "tone": "warm, resolving",
+  "tempo": "moderate",
+  "stress": [
+   "behind",
+   "together"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Let's put this BEHIND us… and move forward TOGETHER. ↓ (slow and sink on the close)",
+  "source": "book exercise (enthusiasm chapter)"
+ },
+ {
+  "sentence": "I want to see you again.",
+  "context": "romantic",
+  "intention": "honest attraction",
+  "tone": "warm, open",
+  "tempo": "slower",
+  "stress": [
+   "see",
+   "again"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I want to SEE you AGAIN. ↓ (Romeo pattern: lower, slower, warm)",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "I was thinking about you.",
+  "context": "romantic",
+  "intention": "gentle, genuine interest",
+  "tone": "warm, relaxed, open chest",
+  "tempo": "slower",
+  "stress": [
+   "thinking",
+   "you"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I was THINKING about YOU. ↓",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "I didn't expect you to be like this.",
+  "context": "romantic",
+  "intention": "curiosity turning into impact",
+  "tone": "light then dropping to truth",
+  "tempo": "slightly slower",
+  "stress": [
+   "expect",
+   "this"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I didn't EXPECT you to be like THIS. ↓ (start light, small rise, drop at the end)",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "You know exactly what you're doing.",
+  "context": "romantic",
+  "intention": "playful, knowing",
+  "tone": "light, teasing, then truthful",
+  "tempo": "moderate",
+  "stress": [
+   "doing"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "You know exactly what you're DOING. ↓ (keep it light, drop pitch and energy on doing)",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "You're interesting.",
+  "context": "romantic",
+  "intention": "tease with control",
+  "tone": "playful, quick, slightly higher",
+  "tempo": "slightly faster",
+  "stress": [
+   "interesting"
+  ],
+  "pauses": [],
+  "ending": "rising",
+  "performance": "You're INTERESTING. ↑ (Rosalind pattern: bright, small upward curve)",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "Tell me what you really want.",
+  "context": "romantic",
+  "intention": "invite honesty",
+  "tone": "warm, sincere, intimate",
+  "tempo": "slower",
+  "stress": [
+   "really"
+  ],
+  "pauses": [
+   "me"
+  ],
+  "ending": "falling",
+  "performance": "Tell me… what you REALLY want. ↓ (Romeo pattern: open and sincere)",
+  "source": "book exercise (flirting chapter)"
+ },
+ {
+  "sentence": "I'd say my hometown is a lovely place to grow up.",
+  "context": "ielts",
+  "intention": "fluent, natural answer",
+  "tone": "conversational, clear",
+  "tempo": "moderate",
+  "stress": [
+   "lovely",
+   "grow up"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I'd say my hometown is a LOVELY place to GROW UP. ↓",
+  "source": "draft from the method's principles (replace with the client's own example)"
+ },
+ {
+  "sentence": "One thing I really enjoy is spending time outdoors.",
+  "context": "ielts",
+  "intention": "explain a preference naturally",
+  "tone": "relaxed, articulate",
+  "tempo": "moderate",
+  "stress": [
+   "enjoy",
+   "outdoors"
+  ],
+  "pauses": [
+   "is"
+  ],
+  "ending": "falling",
+  "performance": "One thing I really ENJOY is… spending time OUTDOORS. ↓",
+  "source": "draft from the method's principles (replace with the client's own example)"
+ },
+ {
+  "sentence": "People build change together.",
+  "context": "public",
+  "intention": "inclusive leadership",
+  "tone": "steady, inclusive, forward-moving",
+  "tempo": "moderate",
+  "stress": [
+   "People",
+   "together"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "PEOPLE build change TOGETHER. ↓ (shift from I to we, no rush)",
+  "source": "book exercise (Obama case study)"
+ },
+ {
+  "sentence": "A decision begins change.",
+  "context": "public",
+  "intention": "personal conviction",
+  "tone": "firm, calm",
+  "tempo": "slow",
+  "stress": [
+   "decision",
+   "change"
+  ],
+  "pauses": [
+   "decision"
+  ],
+  "ending": "falling",
+  "performance": "A DECISION… begins CHANGE. ↓",
+  "source": "book exercise (Obama case study)"
+ },
+ {
+  "sentence": "We can build something extraordinary together.",
+  "context": "public",
+  "intention": "inspire without shouting",
+  "tone": "dynamic, compelling",
+  "tempo": "moderate",
+  "stress": [
+   "build",
+   "extraordinary",
+   "together"
+  ],
+  "pauses": [
+   "build"
+  ],
+  "ending": "falling",
+  "performance": "We can BUILD… something EXTRAORDINARY… TOGETHER. ↓ (rhythm builds, resolved landing)",
+  "source": "draft from the method's principles (replace with the client's own example)"
+ }
+]
