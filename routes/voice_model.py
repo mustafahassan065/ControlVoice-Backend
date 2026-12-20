@@ -9,7 +9,7 @@ optional:  ELEVENLABS_MODEL (default eleven_multilingual_v2), VM_USD_PER_CREDIT 
            VM_FREE_DAILY_GENS (default 400, max free demos per day for the whole site), VM_CACHE_DIR (default ./vm_cache),
            CRON_SECRET (protects /voice-model/stats)
 
-No Tavus, no avatar, no video, no microphone, no speech recognition. Free: 2 sentences per visitor (browser id + IP), no registration.
+No Tavus, no avatar, no video, no microphone, no speech recognition. Free: 2 sentences per LOGGED-IN user (counted per account, not per browser or IP).
 Paid (weekly $4.99 / monthly $9.99 via Stripe Payment Links): 1,000 characters per day, unlimited replays (replays never reach the server).
 """
 import base64
@@ -39,6 +39,7 @@ CONFIG = {
     "freeSentences": 2,
     "dailyChars": 1000,                      # paid plans (weekly and monthly): characters of NEW audio per day (UTC)
     "rateLimit": {"count": 8, "seconds": 600},   # per IP (and per browser id): generations per window
+    "freeIpUsersPerDay": 5,                  # max different accounts that may use the free sentences from one IP per day
     "freeDailyGens": int(os.getenv("VM_FREE_DAILY_GENS", "400")),   # site-wide daily cap for free demos (spending protection)
     "usdPerCredit": float(os.getenv("VM_USD_PER_CREDIT", "0.0003")),   # only for the cost log
     "interpreter": "gpt-4o-mini",
@@ -46,10 +47,22 @@ CONFIG = {
 
 # Small library of ElevenLabs premade voices. The interpreter picks one per sentence. Replace the ids freely.
 VOICES = {
-    "warm_f":   {"id": "EXAVITQu4vr4xnSDxMaL", "desc": "soft, warm, intimate female voice (romantic, gentle, compassionate)"},
-    "clear_f":  {"id": "21m00Tcm4TlvDq8ikWAM", "desc": "calm, clear, articulate female voice (professional, measured, reassuring)"},
-    "deep_m":   {"id": "pNInz6obpgDQGcFmaJgB", "desc": "deep, steady male voice (authoritative, confident, assertive)"},
-    "bright_m": {"id": "TxGEqnHWrfWFTfGW9XjX", "desc": "bright, warm, expressive male voice (joyful, friendly, enthusiastic)"},
+    "warm_f":   {"gender": "female", "id": "EXAVITQu4vr4xnSDxMaL", "desc": "soft, warm, intimate female voice (romantic, gentle, compassionate)"},
+    "clear_f":  {"gender": "female", "id": "21m00Tcm4TlvDq8ikWAM", "desc": "calm, clear, articulate female voice (professional, measured, reassuring)"},
+    "deep_m":   {"gender": "male", "id": "pNInz6obpgDQGcFmaJgB", "desc": "deep, steady male voice (authoritative, confident, assertive)"},
+    "bright_m": {"gender": "male", "id": "TxGEqnHWrfWFTfGW9XjX", "desc": "bright, warm, expressive male voice (joyful, friendly, enthusiastic)"},
+}
+
+# Communication contexts (client table). f / m = voice used when the user asks for a female / male voice.
+CONTEXTS = {
+    "business":     {"label": "Business meeting",     "delivery": "Confident, professional, decisive",        "intensity": 0.55, "tempo": "medium", "pitch": 0.35, "tag": "[confidently]", "f": "clear_f", "m": "deep_m"},
+    "presentation": {"label": "Presentation",         "delivery": "Authoritative, expressive, engaging",      "intensity": 0.70, "tempo": "medium", "pitch": 0.70, "tag": "[confidently]", "f": "clear_f", "m": "deep_m"},
+    "interview":    {"label": "Job interview",        "delivery": "Composed, confident, enthusiastic",        "intensity": 0.55, "tempo": "medium", "pitch": 0.50, "tag": "[warmly]",      "f": "clear_f", "m": "bright_m"},
+    "romantic":     {"label": "Romantic date",        "delivery": "Warm, soft, intimate, relaxed",            "intensity": 0.30, "tempo": "slow",   "pitch": 0.40, "tag": "[softly]",      "f": "warm_f",  "m": "deep_m"},
+    "friendly":     {"label": "Friendly conversation", "delivery": "Natural, warm, spontaneous",              "intensity": 0.60, "tempo": "medium", "pitch": 0.60, "tag": "[warmly]",      "f": "warm_f",  "m": "bright_m"},
+    "ielts":        {"label": "IELTS speaking test",  "delivery": "Fluent, articulate, conversational",       "intensity": 0.50, "tempo": "medium", "pitch": 0.50, "tag": "[calmly]",      "f": "clear_f", "m": "bright_m"},
+    "negotiation":  {"label": "Negotiation",          "delivery": "Calm, assertive, controlled",              "intensity": 0.35, "tempo": "slow",   "pitch": 0.30, "tag": "[firmly]",      "f": "clear_f", "m": "deep_m"},
+    "everyday":     {"label": "Everyday communication", "delivery": "Natural, clear, approachable",           "intensity": 0.45, "tempo": "medium", "pitch": 0.45, "tag": "[calmly]",      "f": "clear_f", "m": "bright_m"},
 }
 
 CACHE_DIR = os.getenv("VM_CACHE_DIR", "vm_cache")
@@ -163,35 +176,76 @@ def _moderated_ok(text):
 
 # ═════════════════════════════════════ INTERPRETATION LAYER (small model) ═════════════════════════════════════
 _INTERPRET_PROMPT = """You are the speech-modelling brain of Voice Control AI, built on Sevil Velsha's Voice Control Method
-(intonation, stress, pauses, tempo). A user typed ONE English sentence. Decide how a skilled speaker would say it.
-Never change, add or remove any word. Return ONLY valid JSON:
+(intonation, stress, pauses, tempo). A user typed ONE English sentence. Work out how a skilled speaker would deliver it.
+Step 1: analyse the vocabulary, the meaning, the emotional intention and the likely communication context.
+Step 2: choose the context from this list and follow its vocal delivery:
+%(contexts)s
+%(ctxrule)s If the context is unclear, use "everyday" with a natural, confident, conversational delivery.
+Step 3: decide the delivery. Never change, add or remove any word. Return ONLY valid JSON:
 {
+ "context": one of %(ctxkeys)s,
  "intention": "what the speaker wants to achieve (3-6 words)",
  "emotion": "one or two words",
- "situation": "where it is said (3-6 words)",
  "voice": one of %(voices)s,
- "intensity": number 0.0-1.0 (0 = very calm, 1 = very expressive),
+ "intensity": number 0.0-1.0 (vocal energy: 0 = very calm, 1 = very expressive),
  "tempo": "slow" | "medium" | "fast",
- "pauses": [ {"after_word": index (0-based) of a word in the sentence, "length": "short" | "medium" | "long"} ],
- "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[excited]" "[calmly]" "[firmly]" "[gently]"
+ "pitch_variation": number 0.0-1.0 (0 = flat, 1 = very melodic),
+ "stress": [ 0-based indexes of the words that carry the logical stress, at most 3 ],
+ "pauses": [ {"after_word": index (0-based), "length": "short" | "medium" | "long"} ],
+ "ending": "falling" | "rising" | "level" (how the sentence should end),
+ "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[firmly]" "[calmly]"
 }
-Rules: at most 3 pauses and only at natural phrase boundaries (after a comma, before a key word, or before the final idea).
-Choose the voice that best matches the emotion and situation. Examples:
-- "I was hoping to see you again tonight." -> warm, soft, romantic, slow, voice warm_f
-- "I have an idea to get us back on track." -> confident, authoritative, measured, voice deep_m
-- "I'm so happy for you!" -> joyful, expressive, enthusiastic, voice bright_m, high intensity
-- "I believe I would be a valuable addition to your team." -> professional, confident, articulate, voice clear_f
-- "I was expecting a slightly higher offer." -> calm, assertive, controlled, slow, voice deep_m
-- "I'm so sorry to hear that." -> gentle, compassionate, sincere, slow, voice warm_f
+Rules: at most 3 pauses, only at natural phrase boundaries (after a comma, before a key word, before the final idea).
+%(voicerule)s
+Voices: %(voicedesc)s
 Sentence: %(sentence)s"""
 
-_FALLBACK = {"intention": "be understood", "emotion": "confident", "situation": "everyday conversation", "voice": "clear_f",
-             "intensity": 0.45, "tempo": "medium", "pauses": [], "tag": "[calmly]"}
+
+def _fallback(ctx, vc):
+    key = ctx if ctx in CONTEXTS else "everyday"
+    p = CONTEXTS[key]
+    return {"context": key, "intention": "be understood", "emotion": "confident", "voice": p["m"] if vc == "male" else p["f"],
+            "intensity": p["intensity"], "tempo": p["tempo"], "pitch_variation": p["pitch"], "stress": [], "pauses": [],
+            "ending": "falling", "tag": p["tag"]}
 
 
-def _interpret(text):
-    """Returns (interpretation dict, tokens used, cached). Interpretations are cached on disk by sentence."""
-    path = os.path.join(CACHE_DIR, "i_" + _hash(text) + ".json")
+def _num(d, k, default):
+    try:
+        return max(0.0, min(1.0, float(d.get(k, default))))
+    except Exception:
+        return default
+
+
+def _finish(d, ctx, vc):
+    """Validates the model's answer and blends it with the chosen context profile (the profile sets the base delivery)."""
+    key = ctx if ctx in CONTEXTS else (d.get("context") if d.get("context") in CONTEXTS else "everyday")
+    p = CONTEXTS[key]
+    d["context"] = key
+    voice = d.get("voice") if d.get("voice") in VOICES else p["f"]
+    if vc in ("female", "male") and VOICES[voice]["gender"] != vc:
+        voice = p["f"] if vc == "female" else p["m"]
+    d["voice"] = voice
+    d["intensity"] = round(0.5 * p["intensity"] + 0.5 * _num(d, "intensity", p["intensity"]), 2)
+    d["pitch_variation"] = round(0.5 * p["pitch"] + 0.5 * _num(d, "pitch_variation", p["pitch"]), 2)
+    if d.get("tempo") not in ("slow", "medium", "fast"):
+        d["tempo"] = p["tempo"]
+    tag = str(d.get("tag") or p["tag"])
+    d["tag"] = tag if tag.startswith("[") and tag.endswith("]") and len(tag) <= 24 else p["tag"]
+    st = []
+    for x in (d.get("stress") or [])[:3]:
+        try:
+            st.append(int(x))
+        except Exception:
+            pass
+    d["stress"] = st
+    if d.get("ending") not in ("falling", "rising", "level"):
+        d["ending"] = "falling"
+    return d
+
+
+def _interpret(text, ctx="auto", vc="auto"):
+    """Returns (interpretation dict, tokens used). Interpretations are cached on disk by sentence + context + voice."""
+    path = os.path.join(CACHE_DIR, "i2_" + _hash(f"{text}|{ctx}|{vc}") + ".json")
     try:
         if os.path.exists(path):
             with open(path) as f:
@@ -200,24 +254,24 @@ def _interpret(text):
         pass
     key = os.getenv("OPENAI_API_KEY")
     if not key:
-        return dict(_FALLBACK), 0
+        return _finish(_fallback(ctx, vc), ctx, vc), 0
     try:
-        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 300, "response_format": {"type": "json_object"},
-                "messages": [{"role": "user", "content": _INTERPRET_PROMPT % {"voices": json.dumps(list(VOICES)), "sentence": json.dumps(text)}}]}
+        ctxlist = "\n".join(f'- "{k}" ({v["label"]}): {v["delivery"]}' for k, v in CONTEXTS.items())
+        ctxrule = f'The context is FIXED by the user: "{ctx}". Use it.' if ctx in CONTEXTS else ""
+        voicerule = {"female": "The user wants a FEMALE voice: choose only a female voice.",
+                     "male": "The user wants a MALE voice: choose only a male voice."}.get(vc, "")
+        voicedesc = "; ".join(f'{k} = {v["desc"]}' for k, v in VOICES.items())
+        prompt = _INTERPRET_PROMPT % {"contexts": ctxlist, "ctxrule": ctxrule, "ctxkeys": json.dumps(list(CONTEXTS)), "voices": json.dumps(list(VOICES)),
+                                      "voicerule": voicerule, "voicedesc": voicedesc, "sentence": json.dumps(text)}
+        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 400, "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": prompt}]}
         with httpx.Client(timeout=20) as c:
             r = c.post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body)
         if r.status_code >= 300:
-            return dict(_FALLBACK), 0
+            return _finish(_fallback(ctx, vc), ctx, vc), 0
         j = r.json()
-        d = json.loads(j["choices"][0]["message"]["content"])
+        d = _finish(json.loads(j["choices"][0]["message"]["content"]), ctx, vc)
         tokens = int((j.get("usage") or {}).get("total_tokens", 0))
-        if d.get("voice") not in VOICES:
-            d["voice"] = "clear_f"
-        d["intensity"] = max(0.0, min(1.0, float(d.get("intensity", 0.45))))
-        if d.get("tempo") not in ("slow", "medium", "fast"):
-            d["tempo"] = "medium"
-        tag = str(d.get("tag") or "[calmly]")
-        d["tag"] = tag if tag.startswith("[") and tag.endswith("]") and len(tag) <= 24 else "[calmly]"
         try:
             os.makedirs(CACHE_DIR, exist_ok=True)
             with open(path, "w") as f:
@@ -227,12 +281,12 @@ def _interpret(text):
         return d, tokens
     except Exception as e:
         print(f"[voice-model] interpret failed: {e}")
-        return dict(_FALLBACK), 0
+        return _finish(_fallback(ctx, vc), ctx, vc), 0
 
 
 def _shape(text, interp, model):
-    """Turns the interpretation into (text for ElevenLabs, voice_settings, speed). The WORDS are never changed:
-    only pause markers (and, for eleven_v3, one delivery tag) are added around them."""
+    """Turns the interpretation into (text for ElevenLabs, voice_settings). The WORDS are never changed:
+    only pause markers are added and, for eleven_v3 only, a delivery tag and capitals on the stressed words."""
     words = text.split(" ")
     pauses = {}
     for p in (interp.get("pauses") or [])[:3]:
@@ -243,18 +297,21 @@ def _shape(text, interp, model):
         if 0 <= i < len(words) - 1:
             pauses[i] = {"short": 0.3, "medium": 0.6, "long": 0.9}.get(ln, 0.4)
     v3 = model.startswith("eleven_v3")
+    stress = {i for i in (interp.get("stress") or []) if isinstance(i, int) and 0 <= i < len(words)}
     out = []
     for i, w in enumerate(words):
-        out.append(w)
+        out.append(w.upper() if (v3 and i in stress and len(w.strip(".,!?;:'\"")) > 1) else w)
         if i in pauses:
             out.append("..." if v3 else f'<break time="{pauses[i]:.1f}s" />')
     shaped = " ".join(out)
     if v3:
         shaped = f"{interp.get('tag', '[calmly]')} {shaped}"
     inten = float(interp.get("intensity", 0.45))
-    stability = round(0.75 - 0.5 * inten, 2)                 # calm -> steady, expressive -> more variation
+    pitch = float(interp.get("pitch_variation", 0.45))
+    stability = round(max(0.2, min(0.85, 0.75 - 0.45 * inten - 0.2 * (pitch - 0.5))), 2)   # more energy / pitch variation -> less steady
     if v3:
-        stability = 0.0 if inten > 0.66 else 0.5 if inten > 0.25 else 1.0   # v3 accepts 0.0 / 0.5 / 1.0
+        mix = (inten + pitch) / 2
+        stability = 0.0 if mix > 0.62 else 0.5 if mix > 0.25 else 1.0     # v3 accepts 0.0 / 0.5 / 1.0
     settings = {"stability": stability, "similarity_boost": 0.8, "style": round(0.15 + 0.6 * inten, 2), "use_speaker_boost": True}
     speed = {"slow": 0.9, "medium": 1.0, "fast": 1.08}.get(interp.get("tempo"), 1.0)
     if not v3:
@@ -294,48 +351,64 @@ def _synthesize(text, interp):
     return r.content, False, credits, model
 
 
-def _produce(text):
+def _produce(text, ctx="auto", vc="auto"):
     """interpret + synthesize. Returns (mp3, info) where info has the cost fields for the log."""
-    interp, tokens = _interpret(text)
+    interp, tokens = _interpret(text, ctx, vc)
     audio, cached, credits, model = _synthesize(text, interp)
     cost = credits * CONFIG["usdPerCredit"] + tokens * 0.0000004   # gpt-4o-mini ≈ $0.15/M in, $0.60/M out
     return audio, {"voice": interp["voice"], "model": model, "cached": cached, "credits": credits, "tokens": tokens,
-                   "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention")}
+                   "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
+                   "context": CONTEXTS[interp["context"]]["label"]}
+
+
+def _opts(context, voice):
+    c = str(context or "auto").lower()
+    v = str(voice or "auto").lower()
+    return (c if c in CONTEXTS else "auto"), (v if v in ("female", "male") else "auto")
 
 
 def _payload(audio, info, **extra):
-    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion")}, **extra)
+    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context")}, **extra)
 
 
-# ═══════════════════════════════════════════════ FREE (no login) ════════════════════════════════════════════
+# ═══════════════════════════════════════ FREE (2 sentences per logged-in account) ═══════════════════════════════════════
 class FreeIn(BaseModel):
     sentence: str
-    anon: Optional[str] = None
+    context: Optional[str] = "auto"
+    voice: Optional[str] = "auto"
+
+
+def _free_used(db, user):
+    return {r[0] for r in db.query(VmGen.text_hash).filter(VmGen.kind == "free", VmGen.user_id == user.id).all()}
 
 
 @router.post("/free")
-def free(b: FreeIn, request: Request, db: Session = Depends(get_db)):
+def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
     text = _clean(b.sentence)
-    ip, anon = _ip(request), (b.anon or "")[:64]
-    if not _rate_ok("ip:" + ip) or (anon and not _rate_ok("anon:" + anon)):
+    ctx, vc = _opts(b.context, b.voice)
+    ip = _ip(request)
+    if not _rate_ok(f"user:{user.id}") or not _rate_ok("ip:" + ip):
         _err(429, "rate_limited")
-    h = _hash(text)
-    q = db.query(VmGen).filter(VmGen.kind == "free")
-    mine = q.filter((VmGen.ip == ip) | ((VmGen.anon == anon) if anon else False)).all()
-    used = {r.text_hash for r in mine}
+    h = _hash(f"{text}|{ctx}|{vc}")
+    used = _free_used(db, user)
     if h not in used and len(used) >= CONFIG["freeSentences"]:
         _err(402, "free_used")
     today = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    if h not in used:
+        others = db.query(func.count(func.distinct(VmGen.user_id))).filter(
+            VmGen.kind == "free", VmGen.ip == ip, VmGen.created_at >= today, VmGen.user_id != user.id).scalar() or 0
+        if others >= CONFIG["freeIpUsersPerDay"]:
+            _err(429, "ip_limit")
     if (db.query(func.count(VmGen.id)).filter(VmGen.kind == "free", VmGen.created_at >= today).scalar() or 0) >= CONFIG["freeDailyGens"]:
         _err(503, "busy")
     if h not in used and not _moderated_ok(text):
         _err(400, "not_allowed")
     try:
-        audio, info = _produce(text)
+        audio, info = _produce(text, ctx, vc)
     except Exception as e:
         print(f"[voice-model] free failed: {e}")
         _err(502, "unavailable")            # nothing is counted when generation fails
-    db.add(VmGen(kind="free", ip=ip, anon=anon, text_hash=h, chars=len(text), counted_chars=0, voice=info["voice"], model=info["model"],
+    db.add(VmGen(kind="free", user_id=user.id, ip=ip, text_hash=h, chars=len(text), counted_chars=0, voice=info["voice"], model=info["model"],
                  cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"]))
     db.commit()
     left = max(0, CONFIG["freeSentences"] - len(used | {h}))
@@ -409,6 +482,10 @@ def _used_today(db, user):
         VmGen.kind == "member", VmGen.user_id == user.id, VmGen.created_at >= today).scalar() or 0)
 
 
+def _free_left(db, user):
+    return max(0, CONFIG["freeSentences"] - len(_free_used(db, user)))
+
+
 def _me(db, user):
     row = _refresh(db, db.query(VmSub).filter(VmSub.user_id == user.id).first())
     act = _active(row)
@@ -419,7 +496,7 @@ def _me(db, user):
         "renewsAt": int(_aware(row.period_end).timestamp() * 1000) if row and row.period_end else None,
         "cancelAtPeriodEnd": bool(row.cancel_at_period_end) if row else False,
         "usedToday": _used_today(db, user), "dailyLimit": CONFIG["dailyChars"], "resetsAt": int(tomorrow.timestamp() * 1000),
-        "maxChars": CONFIG["maxChars"],
+        "maxChars": CONFIG["maxChars"], "freeLeft": _free_left(db, user),
     }
 
 
@@ -502,17 +579,20 @@ def resume(user=Depends(get_current_user), db: Session = Depends(get_db)):
 # ═══════════════════════════════════════════ MEMBERS (paid, login) ═══════════════════════════════════════════
 class GenIn(BaseModel):
     sentence: str
+    context: Optional[str] = "auto"
+    voice: Optional[str] = "auto"
 
 
 @router.post("/generate")
 def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Session = Depends(get_db)):
     text = _clean(b.sentence)
+    ctx, vc = _opts(b.context, b.voice)
     row = _refresh(db, db.query(VmSub).filter(VmSub.user_id == user.id).first())
     if not _active(row):
         _err(402, "no_subscription")
     if not _rate_ok(f"user:{user.id}"):
         _err(429, "rate_limited")
-    h = _hash(text)
+    h = _hash(f"{text}|{ctx}|{vc}")          # a different context or voice is new audio, so it counts again
     today = _now().replace(hour=0, minute=0, second=0, microsecond=0)
     repeat = db.query(VmGen).filter(VmGen.kind == "member", VmGen.user_id == user.id, VmGen.text_hash == h, VmGen.created_at >= today).first()
     used = _used_today(db, user)
@@ -521,7 +601,7 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
     if not repeat and not _moderated_ok(text):
         _err(400, "not_allowed")
     try:
-        audio, info = _produce(text)
+        audio, info = _produce(text, ctx, vc)
     except Exception as e:
         print(f"[voice-model] member failed: {e}")
         _err(502, "unavailable")
