@@ -7,6 +7,9 @@ env:       ELEVENLABS_API_KEY   (text-to-speech)
            STRIPE_SECRET_KEY    (restricted key: Checkout Sessions = read, Subscriptions = write, Customers = read)
 knowledge:  voice_playbook.md + voice_examples.json  (same folder as this file; the Voice Control book's methodology. Edit them, no code change needed)
 elevenlabs key permissions: Text to Speech (required) + Voices: read (optional; lets the code replace a missing voice automatically)
+voices:     voice_approved.json (optional) = {"approved": ["lily_f", "george_m", ...]}  only these voices are ever used; nothing falls back to an unapproved voice
+tuning:    VM_SPEED_SCALE (multiplier on every speaking speed, default 1.0), VM_STRESS_CAPS=0 (no capitals for stress on v3), VM_TAGS=0 (no v3 emotion tag),
+           VM_END_PUNCT=0 (never add a final full stop), VM_VOICE_<KEY>=<voice id> (swap one voice id without editing code, e.g. VM_VOICE_LILY_F)
 optional:  ELEVENLABS_MODEL (default eleven_multilingual_v2), VM_USD_PER_CREDIT (default 0.0003 = $0.30 per 1,000 credits, only for the cost log),
            VM_FREE_DAILY_GENS (default 400, max free demos per day for the whole site), VM_CACHE_DIR (default ./vm_cache),
            CRON_SECRET (protects /voice-model/stats)
@@ -22,6 +25,7 @@ import os
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
@@ -51,8 +55,8 @@ CONFIG = {
     "interpreter": "gpt-4o-mini",
 }
 
-# Curated voices (ElevenLabs premade voices: warm, rounded, natural). The code checks they exist in your account and, if one is
-# missing, swaps in another voice of the same gender automatically. Listen with /voice-model/samples and replace any id you dislike.
+# Curated voices (ElevenLabs premade voices: warm, rounded, natural). Listen with /voice-model/samples (and /voice-model/benchmarks).
+# Only voices listed in voice_approved.json (when that file exists) are ever used; there is no automatic switch to any other voice.
 VOICES = {
     "lily_f":    {"gender": "female", "name": "Lily",    "id": "pFZP5JQG7iQjIQuC4Bku", "desc": "warm, velvety, elegant female voice (romantic, intimate, soft sophistication)"},
     "matilda_f": {"gender": "female", "name": "Matilda", "id": "XrExE9yKIg1WjnnlVkGX", "desc": "warm, professional, intelligent female voice (business, interview, negotiation)"},
@@ -64,30 +68,53 @@ VOICES = {
     "eric_m":    {"gender": "male",   "name": "Eric",    "id": "cjVigY5qzO86Huf0OWal", "desc": "smooth, trustworthy, approachable male voice (interview, friendly)"},
 }
 
+# Alternative premium voices: NOT used in production. They only appear on /voice-model/samples so they can be listened to and compared.
+# To use one, add it to VOICES (and to voice_approved.json) after listening. You can also test ANY voice from the ElevenLabs Voice Library
+# on the samples page with  &ids=<voice id>,<voice id>.
+CANDIDATES = {
+    "sarah_f":  {"gender": "female", "name": "Sarah",  "id": "EXAVITQu4vr4xnSDxMaL", "desc": "soft, warm female voice"},
+    "laura_f":  {"gender": "female", "name": "Laura",  "id": "FGY2WhTYpPnrIDTdsKH5", "desc": "upbeat, expressive female voice"},
+    "rachel_f": {"gender": "female", "name": "Rachel", "id": "21m00Tcm4TlvDq8ikWAM", "desc": "calm, clear female voice"},
+    "bella_f":  {"gender": "female", "name": "Bella",  "id": "hpp4J3VqNfWAUOO0d1Us", "desc": "warm, bright, professional female voice"},
+    "roger_m":  {"gender": "male",   "name": "Roger",  "id": "CwhRBWXzGAHq8TQ4Fs17", "desc": "laid-back, resonant male voice"},
+    "chris_m":  {"gender": "male",   "name": "Chris",  "id": "iP95p4xoKVk53GoZ742B", "desc": "charming, down-to-earth male voice"},
+    "will_m":   {"gender": "male",   "name": "Will",   "id": "bIHbv24MWmeRgasZH58o", "desc": "relaxed, friendly male voice"},
+    "bill_m":   {"gender": "male",   "name": "Bill",   "id": "pqHfZKP75CvOlQylNhV4", "desc": "wise, mature male voice"},
+}
+
 # Communication contexts (client table). f / m = voice used when the user asks for a female / male voice.
 # intensity / pitch (pitch variation) / tempo are the BASE delivery; the AI adjusts them for the exact sentence.
-def _c(label, delivery, intensity, tempo, pitch, tag, f, m, public=True):
-    return {"label": label, "delivery": delivery, "intensity": intensity, "tempo": tempo, "pitch": pitch, "tag": tag, "f": f, "m": m, "public": public}
+# speed = base speaking speed on the standard model (1.0 = normal). Slower on purpose: romantic and business were too fast.
+def _c(label, delivery, intensity, tempo, pitch, tag, f, m, speed=0.90, public=True):
+    return {"label": label, "delivery": delivery, "intensity": intensity, "tempo": tempo, "pitch": pitch, "tag": tag, "f": f, "m": m, "speed": speed, "public": public}
 
 
 CONTEXTS = {
-    "business":     _c("Business meeting",      "Calm, confident, intelligent",       0.45, "medium", 0.30, "[calmly]",      "matilda_f", "brian_m"),
-    "presentation": _c("Executive presentation", "Authoritative, charismatic, engaging", 0.60, "medium", 0.55, "[confidently]", "alice_f",   "daniel_m"),
-    "interview":    _c("Job interview",         "Competent, approachable, assured",   0.50, "medium", 0.45, "[warmly]",      "matilda_f", "eric_m"),
-    "romantic":     _c("Romantic date",         "Warm, intimate, attractive, relaxed", 0.30, "slow",   0.40, "[softly]",      "lily_f",    "george_m"),
-    "negotiation":  _c("Negotiation",           "Composed, persuasive, controlled",   0.30, "slow",   0.25, "[calmly]",      "matilda_f", "brian_m"),
-    "friendly":     _c("Friendly conversation", "Natural, spontaneous, expressive",   0.60, "medium", 0.65, "[warmly]",      "jessica_f", "george_m"),
-    "ielts":        _c("IELTS speaking",        "Fluent, articulate, conversational", 0.50, "medium", 0.50, "[calmly]",      "alice_f",   "daniel_m"),
-    "public":       _c("Public speaking",       "Inspiring, dynamic, compelling",     0.70, "medium", 0.70, "[confidently]", "alice_f",   "daniel_m"),
-    "general":      _c("Natural conversation",  "Natural, confident, conversational", 0.45, "medium", 0.40, "[calmly]",      "matilda_f", "eric_m", public=False),
+    "business":     _c("Business meeting",      "Calm, confident, intelligent",       0.45, "medium", 0.30, "[calmly]",      "matilda_f", "brian_m",  speed=0.88),
+    "presentation": _c("Executive presentation", "Authoritative, charismatic, engaging", 0.60, "medium", 0.55, "[confidently]", "alice_f",   "daniel_m", speed=0.90),
+    "interview":    _c("Job interview",         "Competent, approachable, assured",   0.50, "medium", 0.45, "[warmly]",      "matilda_f", "eric_m",   speed=0.90),
+    "romantic":     _c("Romantic date",         "Warm, intimate, attractive, relaxed", 0.30, "slow",   0.40, "[softly]",      "lily_f",    "george_m", speed=0.85),
+    "negotiation":  _c("Negotiation",           "Composed, persuasive, controlled",   0.30, "slow",   0.25, "[calmly]",      "matilda_f", "brian_m",  speed=0.87),
+    "friendly":     _c("Friendly conversation", "Natural, spontaneous, expressive",   0.60, "medium", 0.65, "[warmly]",      "jessica_f", "george_m", speed=0.95),
+    "ielts":        _c("IELTS speaking",        "Fluent, articulate, conversational", 0.50, "medium", 0.50, "[calmly]",      "alice_f",   "daniel_m", speed=0.92),
+    "public":       _c("Public speaking",       "Inspiring, dynamic, compelling",     0.70, "medium", 0.70, "[confidently]", "alice_f",   "daniel_m", speed=0.92),
+    "general":      _c("Natural conversation",  "Natural, confident, conversational", 0.45, "medium", 0.40, "[calmly]",      "matilda_f", "eric_m",   speed=0.90, public=False),
 }
+
+# Reference performances (client benchmarks). The intelligence must reproduce these principles on unfamiliar sentences.
+BENCHMARKS = [
+    {"context": "romantic", "text": "I was hoping to see you again tonight.", "reference": "I was… HOPING to see you again toNIGHT. ↘",
+     "brief": "Soft, warm, velvety, intimate, unhurried; one subtle pause; gentle falling ending."},
+    {"context": "business", "text": "I have an idea to get us back on track.", "reference": "I have an IDEA… to get us back on TRACK. ↘",
+     "brief": "Measured, composed, confident, authoritative; a deliberate pause after idea; decisive falling ending."},
+]
 
 # Voice Control book knowledge base (playbook + annotated examples), loaded from files next to this module.
 PLAYBOOK_PATH = os.getenv("VM_PLAYBOOK", str(Path(__file__).resolve().parent / "voice_playbook.md"))
 EXAMPLES_PATH = os.getenv("VM_EXAMPLES", str(Path(__file__).resolve().parent / "voice_examples.json"))
 
 CACHE_DIR = os.getenv("VM_CACHE_DIR", "vm_cache")
-PAUSE_MIN_WORDS = 14          # shorter sentences never get an extra pause
+APPROVED_PATH = os.getenv("VM_APPROVED", str(Path(__file__).resolve().parent / "voice_approved.json"))
 
 
 # ══════════════════════════════════════════════════ TABLES ══════════════════════════════════════════════════
@@ -186,15 +213,24 @@ def _rate_ok(key):
         return True
 
 
+_http = {"c": None}
+
+
+def _client():
+    """One shared HTTP client: connections to OpenAI and ElevenLabs are kept open and reused (saves the TLS handshake on every request)."""
+    if _http["c"] is None:
+        _http["c"] = httpx.Client(timeout=45)
+    return _http["c"]
+
+
 def _moderated_ok(text):
     """OpenAI moderation is free. Fails open so a network error never blocks a real user."""
     k = os.getenv("OPENAI_API_KEY")
     if not k:
         return True
     try:
-        with httpx.Client(timeout=8) as c:
-            r = c.post("https://api.openai.com/v1/moderations", headers={"Authorization": f"Bearer {k}"},
-                       json={"model": "omni-moderation-latest", "input": text})
+        r = _client().post("https://api.openai.com/v1/moderations", headers={"Authorization": f"Bearer {k}"},
+                           json={"model": "omni-moderation-latest", "input": text}, timeout=8)
         if r.status_code >= 300:
             return True
         cat = r.json()["results"][0].get("categories", {})
@@ -234,7 +270,7 @@ def _wordset(s):
 
 
 def _pick_examples(text, ctx):
-    """Retrieval: most relevant annotated examples. Forced context -> 6 from it. Auto -> the best match from every context."""
+    """Retrieval: only the most relevant annotated examples. Forced context -> 4 from it. Auto -> the best match from every context."""
     ex = _knowledge()["examples"]
     tw = _wordset(text)
 
@@ -243,7 +279,7 @@ def _pick_examples(text, ctx):
 
     if ctx in CONTEXTS:
         pool = sorted((e for e in ex if e.get("context") == ctx), key=lambda e: -score(e))
-        return pool[:6]
+        return pool[:4]
     out = []
     for c in CONTEXTS:
         pool = sorted((e for e in ex if e.get("context") == c), key=lambda e: -score(e))
@@ -257,54 +293,93 @@ def _fmt_example(e):
             f'stress: {j(e.get("stress"))}; pause after: {j(e.get("pauses"))}; ending: {e.get("ending")}; performance: {e.get("performance")}')
 
 
+# ═════════════════════════════════════ APPROVED VOICES ═════════════════════════════════════
+def _approved():
+    """Voice keys that may be used. voice_approved.json = {"approved": ["lily_f", ...]}; without the file every voice in VOICES is approved."""
+    try:
+        data = json.loads(Path(APPROVED_PATH).read_text(encoding="utf-8"))
+        keys = [k for k in (data.get("approved") or []) if k in VOICES]
+        return keys or list(VOICES)
+    except Exception:
+        return list(VOICES)
+
+
+def _voice_id(key):
+    return os.getenv("VM_VOICE_" + key.upper()) or VOICES[key]["id"]
+
+
+def _choose_voice(voice, vc, ctxkey):
+    """Always returns an approved voice of the requested gender (the context's own pick when the AI's choice does not fit)."""
+    ok = _approved()
+    voice = voice if voice in ok else None
+    want = vc if vc in ("female", "male") else (VOICES[voice]["gender"] if voice else "female")
+    if voice and VOICES[voice]["gender"] == want:
+        return voice
+    p = CONTEXTS[ctxkey]
+    pref = p["f"] if want == "female" else p["m"]
+    if pref in ok:
+        return pref
+    same = [k for k in ok if VOICES[k]["gender"] == want]
+    return same[0] if same else ok[0]
+
+
 # ═════════════════════════════════════ INTERPRETATION LAYER (small model + book knowledge) ═════════════════════════════════════
-def _build_prompt(text, ctx, vc):
+def _static_prompt():
+    """The fixed part of the prompt (playbook, contexts, voices, rules, output format). It is identical on every request and comes FIRST,
+    so OpenAI's automatic prompt caching can reuse it (faster and cheaper). Only the short part after it changes per sentence."""
     kb = _knowledge()
     ctxlist = "\n".join(f'- "{k}" ({v["label"]}): desired vocal impression = {v["delivery"]}' for k, v in CONTEXTS.items() if v["public"])
-    voices = "\n".join(f'- {k}: {v["desc"]}' for k, v in VOICES.items())
-    ctxrule = f'The context is FIXED by the user: "{ctx}". Use it.' if ctx in CONTEXTS else 'If the context is unclear, use "general" (natural, confident, conversational).'
-    voicerule = {"female": "The user wants a FEMALE voice: choose only a female voice.",
-                 "male": "The user wants a MALE voice: choose only a male voice."}.get(vc, "Choose the voice that best fits the context and emotion.")
-    examples = "\n".join(_fmt_example(e) for e in _pick_examples(text, ctx))
+    voices = "\n".join(f'- {k}: {VOICES[k]["desc"]}' for k in _approved())
     return f"""You are the speech-modelling intelligence of Voice Control AI. You apply the Voice Control Method of Sevil Velsha
 (her book "Voice Control") to decide HOW a sentence should be delivered. You do not just read words: you direct a performance.
 
 KNOWLEDGE BASE (apply these principles):
 {kb["playbook"]}
 
-ANNOTATED EXAMPLES (study how the method is applied; ↓ falling ending, ↑ rising ending, CAPITALS = logical stress, … = pause):
-{examples}
-
-TASK. A user typed ONE English sentence. Never change, add or remove any word.
-1. Analyse the vocabulary, meaning, emotional intention and likely situation.
-2. Choose the communication context from this list and follow its desired vocal impression:
+COMMUNICATION CONTEXTS (choose one and follow its desired vocal impression):
 {ctxlist}
-{ctxrule}
-3. Design the delivery with the method: emotional tone, logical stress, pitch movement and range, tempo, energy and the ending intonation.
-MINIMAL INTERVENTION (very important): analyse every sentence, but intervene only when linguistically justified. Natural connected speech comes first; the speech model already produces natural rhythm and fluency.
-- Short conversational sentences (under 14 words): "pauses" must be [] and "stress" at most 1 word. Never split a sentence into fragments.
-- Longer sentences: at most ONE pause, and only after a word that already ends with a comma, semicolon or colon.
-- Never add commas, ellipses, dashes or pause marks. The sentence is spoken as one continuous utterance.
-- Put your effort into choosing the right voice, emotional tone, tempo and energy, and into understanding the thought groups and the communicative intention.
-The annotated examples below show the method's notation; in the real audio their pauses and stress marks are applied only under the rules above.
-4. Choose the voice. {voicerule}
+- "general": use when the context is unclear: natural, confident, conversational.
+
+VOICES:
 {voices}
+
+HOW TO DECIDE
+1. Analyse the vocabulary, the meaning, the emotional intention and the likely situation.
+2. Every delivery decision depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone never decides anything.
+3. Pauses: decide how many (0 to 3) and how long. A pause is right when it enhances communication: at a thought-group boundary or just before the key idea. Length: "short" about 0.3 s, "medium" about 0.5 s, "long" about 0.8 s. An intimate or soft delivery uses subtle pauses; an authoritative one uses deliberate pauses.
+4. Logical stress: choose the words (0 to 4) that carry the intention.
+5. Ending: a confident statement or an intimate statement ends falling; use rising only for a genuine question or a playful tease.
+6. Tempo, energy and pitch variation follow the emotion and the context.
+7. The sentence is always spoken as ONE continuous utterance. Never split it into fragments, never add or remove a word, never add commas, dashes or ellipses.
 
 Return ONLY valid JSON:
 {{
  "context": one of {json.dumps([k for k, v in CONTEXTS.items() if v["public"]] + ["general"])},
  "intention": "what the speaker wants to achieve (3-6 words)",
  "emotion": "one or two words",
- "voice": one of {json.dumps(list(VOICES))},
+ "voice": one of {json.dumps(_approved())},
  "intensity": number 0.0-1.0 (vocal energy: 0 = very calm, 1 = very expressive),
  "tempo": "slow" | "medium" | "fast",
  "pitch_variation": number 0.0-1.0 (0 = flat and controlled, 1 = very melodic),
- "stress": [ the exact words (as typed) that carry the logical stress, at most 1 for short sentences and at most 3 for long ones ],
- "pauses": [ {{"after_word": the exact word (as typed) after which to pause, "length": "short" | "medium" | "long"}} ]   (usually empty []),
+ "stress": [ the exact words (as typed) that carry the logical stress ],
+ "pauses": [ {{"after_word": the exact word (as typed) after which to pause, "length": "short" | "medium" | "long"}} ],
  "ending": "falling" | "rising" | "level",
  "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[calmly]" "[confidently]" "[firmly]",
- "performance": the sentence written with CAPITALS for stress, … for pauses and ↓ or ↑ at the end
-}}
+ "performance": the sentence written with CAPITALS for stress, … for pauses and ↘ or ↗ at the end
+}}"""
+
+
+def _dynamic_prompt(text, ctx, vc):
+    ctxrule = f'The context is FIXED by the user: "{ctx}". Use it.' if ctx in CONTEXTS else 'If the context is unclear, use "general".'
+    voicerule = {"female": "The user wants a FEMALE voice: choose only a female voice.",
+                 "male": "The user wants a MALE voice: choose only a male voice."}.get(vc, "Choose the voice that best fits the context and emotion.")
+    examples = "\n".join(_fmt_example(e) for e in _pick_examples(text, ctx))
+    return f"""{ctxrule}
+{voicerule}
+
+ANNOTATED EXAMPLES (CAPITALS = logical stress, … = pause, ↘ falling ending, ↗ rising ending):
+{examples}
+
 Sentence: {json.dumps(text)}"""
 
 
@@ -344,14 +419,12 @@ def _find_word(words, token, start=0):
 
 
 def _finish(d, ctx, vc, text=""):
-    """Validates the model's answer and blends it with the chosen context profile (the profile sets the base delivery)."""
+    """Validates the model's answer (sane values, words that exist in the sentence) and blends it with the context profile.
+    Pauses and stress are NOT limited by sentence length: the intelligence decides them from intention and meaning."""
     key = ctx if ctx in CONTEXTS else (d.get("context") if d.get("context") in CONTEXTS else "general")
     p = CONTEXTS[key]
     d["context"] = key
-    voice = d.get("voice") if d.get("voice") in VOICES else p["f"]
-    if vc in ("female", "male") and VOICES[voice]["gender"] != vc:
-        voice = p["f"] if vc == "female" else p["m"]
-    d["voice"] = voice
+    d["voice"] = _choose_voice(d.get("voice"), vc, key)
     d["intensity"] = round(0.5 * p["intensity"] + 0.5 * _num(d, "intensity", p["intensity"]), 2)
     d["pitch_variation"] = round(0.5 * p["pitch"] + 0.5 * _num(d, "pitch_variation", p["pitch"]), 2)
     if d.get("tempo") not in ("slow", "medium", "fast"):
@@ -360,7 +433,7 @@ def _finish(d, ctx, vc, text=""):
     d["tag"] = tag if tag.startswith("[") and tag.endswith("]") and len(tag) <= 24 else p["tag"]
     words = text.split(" ") if text else []
     st = []
-    for x in (d.get("stress") or [])[:4]:
+    for x in (d.get("stress") or [])[:6]:
         for tok in ([x] if isinstance(x, int) else str(x).split()):      # a phrase stresses each of its words
             try:
                 i = _find_word(words, tok)
@@ -368,25 +441,16 @@ def _finish(d, ctx, vc, text=""):
                 i = None
             if i is not None and i not in st:
                 st.append(i)
-    d["stress"] = st[:3]
+    d["stress"] = st[:4]
     ps = []
-    for q in (d.get("pauses") or [])[:3]:
+    for q in (d.get("pauses") or [])[:4]:
         try:
             i = _find_word(words, q.get("after_word"))
         except Exception:
             i = None
-        if i is not None:
+        if i is not None and i < len(words) - 1 and all(i != x["after_word"] for x in ps):      # a pause after the last word means nothing
             ps.append({"after_word": i, "length": q.get("length") if q.get("length") in ("short", "medium", "long") else "medium"})
-    # server-side guarantee: no extra pauses in short sentences; at most one, only at punctuation the sentence already has
-    keep = []
-    if len(words) >= PAUSE_MIN_WORDS:
-        for q in ps:
-            if words[q["after_word"]].rstrip()[-1:] in ",;:":
-                keep = [q]
-                break
-    d["pauses"] = keep
-    if len(words) < PAUSE_MIN_WORDS:
-        d["stress"] = d["stress"][:1]
+    d["pauses"] = ps[:3]
     if d.get("ending") not in ("falling", "rising", "level"):
         d["ending"] = "falling"
     d["performance"] = str(d.get("performance") or "")[:300]
@@ -396,7 +460,7 @@ def _finish(d, ctx, vc, text=""):
 def _interpret(text, ctx="auto", vc="auto"):
     """Returns (interpretation dict, tokens used). Interpretations are cached on disk by sentence + context + voice + knowledge-base version."""
     kb = _knowledge()
-    path = os.path.join(CACHE_DIR, "i3_" + _hash(f"{kb['ver']}|{text}|{ctx}|{vc}") + ".json")
+    path = os.path.join(CACHE_DIR, "i4_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}|{vc}") + ".json")
     try:
         if os.path.exists(path):
             with open(path) as f:
@@ -407,10 +471,9 @@ def _interpret(text, ctx="auto", vc="auto"):
     if not key:
         return _finish(_fallback(ctx, vc), ctx, vc, text), 0
     try:
-        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 500, "response_format": {"type": "json_object"},
-                "messages": [{"role": "user", "content": _build_prompt(text, ctx, vc)}]}
-        with httpx.Client(timeout=25) as c:
-            r = c.post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body)
+        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 350, "response_format": {"type": "json_object"},
+                "messages": [{"role": "system", "content": _static_prompt()}, {"role": "user", "content": _dynamic_prompt(text, ctx, vc)}]}
+        r = _client().post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body, timeout=25)
         if r.status_code >= 300:
             print(f"[voice-model] interpret http {r.status_code}")
             return _finish(_fallback(ctx, vc), ctx, vc, text), 0
@@ -429,30 +492,40 @@ def _interpret(text, ctx="auto", vc="auto"):
         return _finish(_fallback(ctx, vc), ctx, vc, text), 0
 
 
+# ═════════════════════════════════════ PLAN -> ELEVENLABS ═════════════════════════════════════
+# What the speech model can be told, by parameter:
+#   DIRECT        voice, speaking speed (standard model), stability, expressiveness (style), similarity
+#   INDIRECT      pauses (<break> on the standard model, "..." on v3), logical stress (CAPITALS on v3 only), emotion (one delivery tag on v3),
+#                 ending intonation (a final full stop on a statement that has none, steady settings, calm/firm tag), pitch variation and
+#                 vocal energy (through stability and style)
+#   NOT RELIABLE  exact pitch contour, exact rising/falling movement, which syllable carries the stress
 def _shape(text, interp, model):
-    """Turns the interpretation into (text for ElevenLabs, voice_settings). The sentence is sent as ONE continuous utterance and the
-    WORDS are never changed. By default nothing is inserted: no commas, ellipses, dashes or capitals. Only (a) one short <break> in a LONG
-    sentence on the standard model, at a punctuation mark that is already there, and (b) for eleven_v3 one emotional delivery tag
-    (turn off with VM_TAGS=0). Capitals for stress are off unless VM_STRESS_CAPS=1 (eleven_v3 only)."""
+    """Turns the interpretation into (text for ElevenLabs, voice_settings). The sentence goes out as ONE request and the WORDS never change."""
     words = text.split(" ")
     v3 = model.startswith("eleven_v3")
-    out = []
+    secs = {"short": 0.3, "medium": 0.5, "long": 0.8}
     pause = {}
-    if not v3:
-        for p in (interp.get("pauses") or [])[:1]:
-            try:
-                i = int(p.get("after_word"))
-            except Exception:
-                continue
-            if len(words) >= PAUSE_MIN_WORDS and 0 <= i < len(words) - 1 and words[i].rstrip()[-1:] in ",;:":
-                pause[i] = {"short": 0.2, "medium": 0.3, "long": 0.4}.get(p.get("length"), 0.3)
-    caps = v3 and os.getenv("VM_STRESS_CAPS") == "1"
+    for q in (interp.get("pauses") or [])[:3]:
+        try:
+            i = int(q.get("after_word"))
+        except Exception:
+            continue
+        if 0 <= i < len(words) - 1:
+            pause[i] = secs.get(q.get("length"), 0.5)
     stress = {i for i in (interp.get("stress") or []) if isinstance(i, int) and 0 <= i < len(words)}
+    caps = v3 and os.getenv("VM_STRESS_CAPS", "1") != "0"
+    out = []
     for i, w in enumerate(words):
         out.append(w.upper() if (caps and i in stress and len(w.strip(".,!?;:'\"")) > 1) else w)
         if i in pause:
-            out.append(f'<break time="{pause[i]:.1f}s" />')
+            if v3:
+                if not w.rstrip().endswith((",", ".", "…", "!", "?", ";", ":")):
+                    out[-1] = out[-1] + "..."          # v3 pause
+            else:
+                out.append(f'<break time="{pause[i]:.1f}s" />')
     shaped = " ".join(out)
+    if os.getenv("VM_END_PUNCT", "1") != "0" and interp.get("ending") in ("falling", "level") and shaped and shaped[-1] not in ".!?…":
+        shaped += "."          # a statement with no final punctuation: a full stop lets the voice land (punctuation only, no word changes)
     if v3 and os.getenv("VM_TAGS", "1") != "0":
         shaped = f"{interp.get('tag', '[calmly]')} {shaped}"
     inten = float(interp.get("intensity", 0.45))
@@ -462,52 +535,18 @@ def _shape(text, interp, model):
         mix = (inten + pitch) / 2
         stability = 0.0 if mix > 0.66 else 0.5 if mix > 0.2 else 1.0     # v3 accepts 0.0 (creative) / 0.5 (natural) / 1.0 (robust)
     settings = {"stability": stability, "similarity_boost": 0.8, "style": round(0.10 + 0.45 * inten, 2), "use_speaker_boost": True}
-    speed = {"slow": 0.92, "medium": 1.0, "fast": 1.06}.get(interp.get("tempo"), 1.0)
-    if not v3 and speed != 1.0:
-        settings["speed"] = speed
+    if not v3:
+        base = CONTEXTS.get(interp.get("context"), CONTEXTS["general"])["speed"]
+        adj = {"slow": -0.03, "fast": 0.04}.get(interp.get("tempo"), 0.0)
+        try:
+            scale = float(os.getenv("VM_SPEED_SCALE", "1.0"))
+        except ValueError:
+            scale = 1.0
+        settings["speed"] = round(max(0.7, min(1.2, (base + adj) * scale)), 2)
     return shaped, settings
 
 
 # ═════════════════════════════════════ ELEVENLABS ═════════════════════════════════════
-_vr = {"t": 0.0, "map": {}}
-_vr_lock = threading.Lock()
-
-
-def _voice_ids():
-    """VOICES key -> ElevenLabs voice id. Checks (every 6 h) that each id exists in the account; a missing one is replaced by
-    another voice of the same gender. Needs the key's 'Voices: read' permission; without it the configured ids are used as they are."""
-    now = time.time()
-    if _vr["map"] and now - _vr["t"] < 6 * 3600:
-        return _vr["map"]
-    with _vr_lock:
-        if _vr["map"] and now - _vr["t"] < 6 * 3600:
-            return _vr["map"]
-        base = {k: v["id"] for k, v in VOICES.items()}
-        key = os.getenv("ELEVENLABS_API_KEY")
-        try:
-            with httpx.Client(timeout=15) as c:
-                r = c.get("https://api.elevenlabs.io/v1/voices", headers={"xi-api-key": key})
-            if r.status_code >= 300:
-                raise RuntimeError(f"http {r.status_code}")
-            avail = {v["voice_id"]: v for v in (r.json().get("voices") or [])}
-            out = dict(base)
-            used = {vid for vid in base.values() if vid in avail}
-            for k, v in VOICES.items():
-                if v["id"] in avail:
-                    continue
-                cands = [(0 if (vv.get("category") == "premade") else 1, vid) for vid, vv in avail.items()
-                         if (vv.get("labels") or {}).get("gender") == v["gender"] and vid not in used]
-                if cands:
-                    out[k] = sorted(cands)[0][1]
-                    used.add(out[k])
-                    print(f"[voice-model] voice {k} not in this account, using {out[k]} instead")
-            _vr.update(t=now, map=out)
-        except Exception as e:
-            print(f"[voice-model] voices list unavailable ({e}); using configured ids")
-            _vr.update(t=now - 6 * 3600 + 600, map=base)      # try again in 10 minutes
-        return _vr["map"]
-
-
 class _VoiceMissing(RuntimeError):
     pass
 
@@ -522,10 +561,9 @@ def _tts(shaped, voice, model, settings):
         with open(path, "rb") as f:
             return f.read(), True, 0.0
     print(f"[voice-model] ElevenLabs request: model={model} voice={voice} settings={json.dumps(settings)} text={json.dumps(shaped, ensure_ascii=False)}")
-    with httpx.Client(timeout=45) as c:
-        r = c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
-                   headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
-                   json={"text": shaped, "model_id": model, "voice_settings": settings})
+    r = _client().post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", params={"output_format": "mp3_44100_128"},
+                       headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+                       json={"text": shaped, "model_id": model, "voice_settings": settings}, timeout=45)
     if r.status_code in (400, 404) and "voice" in r.text.lower():
         raise _VoiceMissing(f"elevenlabs {r.status_code}: {r.text[:200]}")
     if r.status_code >= 300 or not r.content:
@@ -548,31 +586,43 @@ def _model():
     return os.getenv("ELEVENLABS_MODEL", "eleven_multilingual_v2")
 
 
-def _synthesize(text, interp):
-    model = _model()
-    ids = _voice_ids()
+def _synthesize(text, interp, model=None):
+    """Speaks the plan with the chosen (approved) voice. Only if that voice id is rejected by ElevenLabs does it try ANOTHER APPROVED voice
+    of the same gender; it never uses a voice that is not approved."""
+    model = model or _model()
     gender = VOICES[interp["voice"]]["gender"]
-    order = [interp["voice"]] + [k for k, v in VOICES.items() if v["gender"] == gender and k != interp["voice"]][:2]
+    ok = _approved()
+    order = [interp["voice"]] + [k for k in ok if k != interp["voice"] and VOICES[k]["gender"] == gender][:2]
     shaped, settings = _shape(text, interp, model)
     last = ""
     for vk in order:
         try:
-            audio, cached, credits = _tts(shaped, ids.get(vk) or VOICES[vk]["id"], model, settings)
+            audio, cached, credits = _tts(shaped, _voice_id(vk), model, settings)
             return audio, cached, credits, model
         except _VoiceMissing as e:
             last = f"voice {vk}: {e}"
-            print(f"[voice-model] {last}; trying another {gender} voice")
-    raise RuntimeError(last or "no voice available")
+            print(f"[voice-model] {last}")
+    raise RuntimeError(last or "no approved voice available")
 
 
-def _produce(text, ctx="auto", vc="auto"):
-    """interpret + synthesize. Returns (mp3, info) where info has the cost fields for the log."""
-    interp, tokens = _interpret(text, ctx, vc)
+def _produce(text, ctx="auto", vc="auto", check=False):
+    """moderation (parallel) + interpret + synthesize. Returns (mp3, info); info has the cost fields and the time of each stage."""
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=1) as ex:
+        fut = ex.submit(_moderated_ok, text) if check else None          # runs at the same time as the analysis
+        interp, tokens = _interpret(text, ctx, vc)
+        if fut is not None and not fut.result():
+            _err(400, "not_allowed")
+    t1 = time.time()
     audio, cached, credits, model = _synthesize(text, interp)
+    t2 = time.time()
     cost = credits * CONFIG["usdPerCredit"] + tokens * 0.0000004   # gpt-4o-mini ≈ $0.15/M in, $0.60/M out
+    timing = {"analysisMs": round((t1 - t0) * 1000), "speechMs": round((t2 - t1) * 1000), "totalMs": round((t2 - t0) * 1000)}
+    print(f"[voice-model] timing analysis={timing['analysisMs']}ms speech={timing['speechMs']}ms total={timing['totalMs']}ms "
+          f"audio_cache={'hit' if cached else 'miss'} analysis_tokens={tokens} model={model}")
     return audio, {"voice": interp["voice"], "model": model, "cached": cached, "credits": credits, "tokens": tokens,
                    "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
-                   "context": CONTEXTS[interp["context"]]["label"], "plan": interp}
+                   "context": CONTEXTS[interp["context"]]["label"], "plan": interp, "timing": timing}
 
 
 def _opts(context, voice):
@@ -596,7 +646,7 @@ def _remember_voice(db, user, vc):
 
 
 def _payload(audio, info, **extra):
-    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context")}, **extra)
+    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "timing": info.get("timing")}, **extra)
 
 
 # ═══════════════════════════════════════ FREE (2 sentences per logged-in account) ═══════════════════════════════════════
@@ -629,10 +679,10 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
             _err(429, "ip_limit")
     if (db.query(func.count(VmGen.id)).filter(VmGen.kind == "free", VmGen.created_at >= today).scalar() or 0) >= CONFIG["freeDailyGens"]:
         _err(503, "busy")
-    if h not in used and not _moderated_ok(text):
-        _err(400, "not_allowed")
     try:
-        audio, info = _produce(text, ctx, vc)
+        audio, info = _produce(text, ctx, vc, check=(h not in used))
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[voice-model] free failed: {e}")
         _err(502, "unavailable")            # nothing is counted when generation fails
@@ -832,10 +882,10 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
     used = _used_today(db, user)
     if not repeat and used + len(text) > CONFIG["dailyChars"]:
         _err(403, "daily_limit")
-    if not repeat and not _moderated_ok(text):
-        _err(400, "not_allowed")
     try:
-        audio, info = _produce(text, ctx, vc)
+        audio, info = _produce(text, ctx, vc, check=not repeat)
+    except HTTPException:
+        raise
     except Exception as e:
         print(f"[voice-model] member failed: {e}")
         _err(502, "unavailable")
@@ -868,59 +918,109 @@ def stats(secret: str = "", days: int = 7, db: Session = Depends(get_db)):
     return out
 
 
-# ═══════════════════════════════════════════ VOICE COMPARISON (you only) ═══════════════════════════════════════════
-@router.get("/samples", response_class=HTMLResponse)
-def samples(secret: str = "", text: str = "I have a plan to save this project.", ctx: str = "business"):
-    """Open /voice-model/samples?secret=<CRON_SECRET>&ctx=romantic&text=I%20hope%20to%20see%20you%20again%20tonight.
-    The same sentence and the same delivery plan in every curated voice, so you can listen and compare in one page."""
+# ═══════════════════════════════════════════ LISTENING PAGES (you only) ═══════════════════════════════════════════
+_PAGE_CSS = ("<style>body{font:16px system-ui;max-width:820px;margin:24px auto;padding:0 14px}.r{padding:12px 0;border-bottom:1px solid #ddd}audio{width:100%;margin-top:6px}"
+             "code{display:block;background:#f4f4f4;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:13px;margin:6px 0 14px}small{color:#555}</style>")
+
+
+def _need_secret(secret):
     sec = os.getenv("CRON_SECRET")
     if not sec or secret != sec:
         _err(403, "forbidden")
-    text = " ".join(text.split())[:CONFIG["maxChars"]] or "I have a plan to save this project."
+
+
+def _player(audio):
+    return f'<audio controls preload="none" src="data:audio/mpeg;base64,{base64.b64encode(audio).decode()}"></audio>'
+
+
+def _speak(text, interp, voice_key=None, voice_id=None, model=None):
+    """Generates one performance and times it. Returns (audio, ms, shaped, settings, voice_id)."""
+    model = model or _model()
+    shaped, settings = _shape(text, interp, model)
+    vid = voice_id or _voice_id(voice_key or interp["voice"])
+    t0 = time.time()
+    audio, cached, _cr = _tts(shaped, vid, model, settings)
+    return audio, round((time.time() - t0) * 1000), cached, shaped, settings, vid
+
+
+@router.get("/samples", response_class=HTMLResponse)
+def samples(secret: str = "", text: str = "I was hoping to see you again tonight.", ctx: str = "romantic", ids: str = ""):
+    """/voice-model/samples?secret=<CRON_SECRET>&ctx=romantic&text=...   The same sentence and the same delivery plan in every approved voice,
+    the alternative premium candidates, and any extra ElevenLabs voice ids you pass as &ids=ID1,ID2 (copy ids from the Voice Library)."""
+    _need_secret(secret)
+    text = " ".join(text.split())[:CONFIG["maxChars"]] or "I was hoping to see you again tonight."
     ctx = ctx if ctx in CONTEXTS else "auto"
     interp, _ = _interpret(text, ctx, "auto")
-    rows = []
-    for k, v in VOICES.items():
+    items = [(f'{v["name"]} · approved set' + ("" if k in _approved() else " (not in voice_approved.json)"), v["gender"], v["desc"], k, _voice_id(k)) for k, v in VOICES.items()]
+    items += [(f'{v["name"]} · candidate', v["gender"], v["desc"], k, v["id"]) for k, v in CANDIDATES.items()]
+    items += [(f"extra voice {x.strip()}", "?", "voice id you supplied", "", x.strip()) for x in ids.split(",") if x.strip()]
+
+    def one(it):
+        name, gender, desc, key, vid = it
         try:
-            audio, _c2, credits, model = _synthesize(text, dict(interp, voice=k))
-            src = "data:audio/mpeg;base64," + base64.b64encode(audio).decode()
-            body = f'<audio controls preload="none" src="{src}"></audio>'
+            audio, ms, cached, shaped, settings, _v = _speak(text, interp, voice_id=vid)
+            return f'<div class="r"><b>{_html.escape(name)}</b> <small>({gender}) {_html.escape(desc)} · {vid} · {ms} ms{" (cached)" if cached else ""}</small><br>{_player(audio)}</div>'
         except Exception as e:
-            body = f"<em>failed: {_html.escape(str(e)[:160])}</em>"
-        rows.append(f'<div class="r"><b>{_html.escape(v["name"])}</b> <small>({v["gender"]}) {_html.escape(v["desc"])}</small><br>{body}</div>')
-    plan = _html.escape(json.dumps({k: interp.get(k) for k in ("context", "intention", "emotion", "tempo", "intensity", "pitch_variation", "ending", "performance")}, ensure_ascii=False))
-    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{{font:16px system-ui;max-width:760px;margin:24px auto;padding:0 14px}}.r{{padding:12px 0;border-bottom:1px solid #ddd}}audio{{width:100%;margin-top:6px}}code{{display:block;background:#f4f4f4;padding:8px;border-radius:6px;white-space:pre-wrap}}</style>
-<h2>Voice comparison</h2><p><b>{_html.escape(text)}</b></p><code>{plan}</code>{''.join(rows)}""")
+            return f'<div class="r"><b>{_html.escape(name)}</b> <small>{vid}</small><br><em>failed: {_html.escape(str(e)[:160])}</em></div>'
+
+    with ThreadPoolExecutor(max_workers=5) as ex:
+        rows = list(ex.map(one, items))
+    shaped, settings = _shape(text, interp, _model())
+    plan = {k: interp.get(k) for k in ("context", "intention", "emotion", "tempo", "intensity", "pitch_variation", "stress", "pauses", "ending", "performance")}
+    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_PAGE_CSS}
+<h2>Voice comparison</h2><p><b>{_html.escape(text)}</b><br><small>model: {_html.escape(_model())}</small></p>
+<code>text sent: {_html.escape(shaped)}\nsettings: {_html.escape(json.dumps(settings))}\nplan: {_html.escape(json.dumps(plan, ensure_ascii=False))}</code>{''.join(rows)}""")
 
 
-# ═══════════════════════════════ SAMPLE A vs SAMPLE B (you only) ═══════════════════════════════
+@router.get("/benchmarks", response_class=HTMLResponse)
+def benchmarks(secret: str = "", voice: str = "female", models: str = "", ctxvoice: str = ""):
+    """/voice-model/benchmarks?secret=<CRON_SECRET>&voice=female   (voice=male for the male voices)
+    The two reference sentences, on the standard model AND on eleven_v3 (or &models=a,b), with the plan, the exact text and settings sent to
+    ElevenLabs, the time each stage took, and the audio. Use it to compare the models and to send samples."""
+    _need_secret(secret)
+    vc = voice if voice in ("female", "male") else "female"
+    mlist = [m.strip() for m in (models or "eleven_multilingual_v2,eleven_v3").split(",") if m.strip()]
+    blocks = []
+    for b in BENCHMARKS:
+        t0 = time.time()
+        interp, tokens = _interpret(b["text"], b["context"], vc)
+        a_ms = round((time.time() - t0) * 1000)
+        plan = {k: interp.get(k) for k in ("context", "intention", "emotion", "voice", "tempo", "intensity", "pitch_variation", "stress", "pauses", "ending", "performance")}
+        blocks.append(f'<h2>{_html.escape(CONTEXTS[b["context"]]["label"])}</h2><p><b>{_html.escape(b["text"])}</b><br><small>reference: {_html.escape(b["reference"])} · {_html.escape(b["brief"])}</small></p>'
+                      f'<code>analysis: {a_ms} ms{" (cached)" if not tokens else f", {tokens} tokens"}\nplan: {_html.escape(json.dumps(plan, ensure_ascii=False))}</code>')
+        for m in mlist:
+            try:
+                audio, ms, cached, shaped, settings, vid = _speak(b["text"], interp, model=m)
+                req = {"voice_id": vid, "model_id": m, "text": shaped, "voice_settings": settings}
+                blocks.append(f'<div class="r"><b>{_html.escape(m)}</b> · {_html.escape(VOICES[interp["voice"]]["name"])} · speech generation {ms} ms{" (cached)" if cached else ""}<br>{_player(audio)}<code>{_html.escape(json.dumps(req, indent=1, ensure_ascii=False))}</code></div>')
+            except Exception as e:
+                blocks.append(f'<div class="r"><b>{_html.escape(m)}</b> <em>failed: {_html.escape(str(e)[:200])}</em></div>')
+    return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_PAGE_CSS}<h1>Benchmark performances</h1>{"".join(blocks)}')
+
+
 @router.get("/compare", response_class=HTMLResponse)
 def compare(secret: str = "", text: str = "I was hoping to see you again tonight.", ctx: str = "auto", voice: str = "auto"):
-    """Open /voice-model/compare?secret=<CRON_SECRET>&text=...&ctx=romantic&voice=female
-    Sample A = the original sentence straight to ElevenLabs. Sample B = the same sentence after Voice Control AI.
-    Same voice, same model, same settings. The exact request sent for each is shown under its player."""
-    sec = os.getenv("CRON_SECRET")
-    if not sec or secret != sec:
-        _err(403, "forbidden")
+    """/voice-model/compare?secret=<CRON_SECRET>&text=...&ctx=romantic&voice=female
+    Sample A = the original sentence straight to ElevenLabs. Sample B = after Voice Control AI. Same voice, model and settings; exact requests shown."""
+    _need_secret(secret)
     text = " ".join(text.split())[:CONFIG["maxChars"]] or "I was hoping to see you again tonight."
     c, v = _opts(ctx, voice)
     interp, _ = _interpret(text, c, v)
     model = _model()
-    vid = _voice_ids().get(interp["voice"]) or VOICES[interp["voice"]]["id"]
+    vid = _voice_id(interp["voice"])
     shaped, settings = _shape(text, interp, model)
     boxes = []
     for label, body in (("Sample A: original sentence directly through ElevenLabs", text), ("Sample B: processed by Voice Control AI", shaped)):
         req = {"voice_id": vid, "model_id": model, "text": body, "voice_settings": settings}
         try:
+            t0 = time.time()
             audio, _c2, _cr = _tts(body, vid, model, settings)
-            player = f'<audio controls src="data:audio/mpeg;base64,{base64.b64encode(audio).decode()}"></audio>'
+            player = f'{_player(audio)}<small>{round((time.time() - t0) * 1000)} ms</small>'
         except Exception as e:
             player = f"<em>failed: {_html.escape(str(e)[:200])}</em>"
         boxes.append(f"<h3>{_html.escape(label)}</h3>{player}<code>{_html.escape(json.dumps(req, indent=1, ensure_ascii=False))}</code>")
     plan = {k: interp.get(k) for k in ("context", "intention", "emotion", "voice", "tempo", "intensity", "pitch_variation", "stress", "pauses", "ending", "performance")}
-    same = "<p><b>The intelligence decided no change to the text was needed, so A and B are the same request.</b> The difference then comes from voice choice and settings.</p>" if shaped == text else ""
-    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<style>body{{font:16px system-ui;max-width:780px;margin:24px auto;padding:0 14px}}audio{{width:100%}}code{{display:block;background:#f4f4f4;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:13px;margin:6px 0 18px}}</style>
+    same = "<p><b>The intelligence decided no change to the text was needed, so A and B are the same request.</b></p>" if shaped == text else ""
+    return HTMLResponse(f"""<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_PAGE_CSS}
 <h2>Sample A and Sample B</h2><p>Voice: <b>{_html.escape(VOICES[interp['voice']]['name'])}</b> ({_html.escape(vid)}) · model: <b>{_html.escape(model)}</b></p>{same}{''.join(boxes)}
 <h3>Delivery plan from the intelligence</h3><code>{_html.escape(json.dumps(plan, indent=1, ensure_ascii=False))}</code>""")
