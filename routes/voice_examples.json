@@ -1,5 +1,39 @@
 [
  {
+  "sentence": "I was hoping to see you again tonight.",
+  "context": "romantic",
+  "intention": "express attraction and genuine interest, unhurried",
+  "tone": "soft, warm, velvety, intimate",
+  "tempo": "slow",
+  "stress": [
+   "hoping",
+   "tonight"
+  ],
+  "pauses": [
+   "was"
+  ],
+  "ending": "falling",
+  "performance": "I was… HOPING to see you again toNIGHT. ↘",
+  "source": "client benchmark"
+ },
+ {
+  "sentence": "I have an idea to get us back on track.",
+  "context": "business",
+  "intention": "show leadership and offer a way forward",
+  "tone": "measured, composed, confident, authoritative",
+  "tempo": "moderate",
+  "stress": [
+   "idea",
+   "track"
+  ],
+  "pauses": [
+   "idea"
+  ],
+  "ending": "falling",
+  "performance": "I have an IDEA… to get us back on TRACK. ↘",
+  "source": "client benchmark"
+ },
+ {
   "sentence": "I have a plan to save this project.",
   "context": "business",
   "intention": "demonstrate leadership and offer a solution",
@@ -13,7 +47,7 @@
    "plan"
   ],
   "ending": "falling",
-  "performance": "I have a PLAN… to SAVE this project. ↓",
+  "performance": "I have a PLAN… to SAVE this project. ↘",
   "source": "client example"
  },
  {
@@ -30,7 +64,7 @@
    "hope"
   ],
   "ending": "falling",
-  "performance": "I hope… to SEE you AGAIN tonight. ↓",
+  "performance": "I hope… to SEE you AGAIN tonight. ↘",
   "source": "client example"
  },
  {
@@ -44,7 +78,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "STRONG habits create lasting results. ↓ (pitch descends on results)",
+  "performance": "STRONG habits create lasting results. ↘ (pitch descends on results)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -56,7 +90,7 @@
   "stress": [],
   "pauses": [],
   "ending": "falling",
-  "performance": "Discipline determines success. ↓ (gradual descent, finish lower than you began)",
+  "performance": "Discipline determines success. ↘ (gradual descent, finish lower than you began)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -70,7 +104,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "Change is difficult, BUT progress is reliable. ↓ (slight lift on but, steady intensity)",
+  "performance": "Change is difficult, BUT progress is reliable. ↘ (slight lift on but, steady intensity)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -86,7 +120,7 @@
    "Focus"
   ],
   "ending": "falling",
-  "performance": "FOCUS… creates momentum. ↓",
+  "performance": "FOCUS… creates momentum. ↘",
   "source": "book exercise (Tracy)"
  },
  {
@@ -101,7 +135,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "Act quickly, adjust intelligently, continue FORWARD. ↓ (firm downward end)",
+  "performance": "Act quickly, adjust intelligently, continue FORWARD. ↘ (firm downward end)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -116,7 +150,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "PEOPLE improve when expectations are CLEAR. ↓ (warmth on people)",
+  "performance": "PEOPLE improve when expectations are CLEAR. ↘ (warmth on people)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -130,7 +164,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "This is how progress is BUILT. ↓ (built lands lower, then silence)",
+  "performance": "This is how progress is BUILT. ↘ (built lands lower, then silence)",
   "source": "book exercise (Tracy)"
  },
  {
@@ -142,7 +176,7 @@
   "stress": [],
   "pauses": [],
   "ending": "falling",
-  "performance": "Every decision deserves careful judgment. ↓ (stable pitch, no lift for emphasis)",
+  "performance": "Every decision deserves careful judgment. ↘ (stable pitch, no lift for emphasis)",
   "source": "book exercise (Lagarde)"
  },
  {
@@ -158,7 +192,7 @@
    "this"
   ],
   "ending": "falling",
-  "performance": "In situations like this… CAREFUL judgment is essential. ↓ (thoughtful pause, not uncertain)",
+  "performance": "In situations like this… CAREFUL judgment is essential. ↘ (thoughtful pause, not uncertain)",
   "source": "book exercise (Lagarde)"
  },
  {
@@ -170,7 +204,7 @@
   "stress": [],
   "pauses": [],
   "ending": "falling",
-  "performance": "Standards should remain consistent. ↓ (as if the decision is already made)",
+  "performance": "Standards should remain consistent. ↘ (as if the decision is already made)",
   "source": "book exercise (Lagarde)"
  },
  {
@@ -184,7 +218,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "Every decision should be applied FAIRLY. ↓ (pitch descends on fairly)",
+  "performance": "Every decision should be applied FAIRLY. ↘ (pitch descends on fairly)",
   "source": "book exercise (Lagarde)"
  },
  {
@@ -201,7 +235,7 @@
    "responsibility"
   ],
   "ending": "falling",
-  "performance": "Our RESPONSIBILITY… is to remain FOCUSED on finding a PRACTICAL SOLUTION for everyone involved. ↓",
+  "performance": "Our RESPONSIBILITY… is to remain FOCUSED on finding a PRACTICAL SOLUTION for everyone involved. ↘",
   "source": "book exercise (Lagarde)"
  },
  {
@@ -217,7 +251,7 @@
    "Today"
   ],
   "ending": "falling",
-  "performance": "Today… we're unveiling a NEW IDEA. ↓ (narrow pitch, curiosity not excitement)",
+  "performance": "Today… we're unveiling a NEW IDEA. ↘ (narrow pitch, curiosity not excitement)",
   "source": "book exercise (Jobs)"
  },
  {
@@ -231,7 +265,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "We want to do something NEW. ↓ (slower; no questioning lift)",
+  "performance": "We want to do something NEW. ↘ (slower; no questioning lift)",
   "source": "book exercise (Jobs)"
  },
  {
@@ -246,7 +280,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "This project has TAUGHT us something VALUABLE. ↓ (volume steady, energy in shape not push)",
+  "performance": "This project has TAUGHT us something VALUABLE. ↘ (volume steady, energy in shape not push)",
   "source": "book exercise (Jobs)"
  },
  {
@@ -263,7 +297,7 @@
    "developing"
   ],
   "ending": "falling",
-  "performance": "There is a PROPOSAL I've been developing… which has real POTENTIAL. ↓ (gentle rise on proposal, steady loudness)",
+  "performance": "There is a PROPOSAL I've been developing… which has real POTENTIAL. ↘ (gentle rise on proposal, steady loudness)",
   "source": "book exercise (confidence chapter)"
  },
  {
@@ -278,7 +312,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "Good MORNING, everyone, I'm GLAD you're here. ↓",
+  "performance": "Good MORNING, everyone, I'm GLAD you're here. ↘",
   "source": "book exercise (enthusiasm chapter)"
  },
  {
@@ -293,7 +327,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "I'd be GLAD to walk you through my EXPERIENCE. ↓",
+  "performance": "I'd be GLAD to walk you through my EXPERIENCE. ↘",
   "source": "draft from the method's principles (replace with the client's own example)"
  },
  {
@@ -308,7 +342,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "SARAH, it's so GOOD to see you today. ↓ (smooth musical close on today)",
+  "performance": "SARAH, it's so GOOD to see you today. ↘ (smooth musical close on today)",
   "source": "book exercise (enthusiasm chapter)"
  },
  {
@@ -323,7 +357,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "You have to TRY this, it's ABSOLUTELY AMAZING! ↓",
+  "performance": "You have to TRY this, it's ABSOLUTELY AMAZING! ↘",
   "source": "book exercise (enthusiasm chapter)"
  },
  {
@@ -340,7 +374,7 @@
    "Wow"
   ],
   "ending": "falling",
-  "performance": "WOW… I can't BELIEVE this is happening. ↓ (pitch leap on Wow, short bursts)",
+  "performance": "WOW… I can't BELIEVE this is happening. ↘ (pitch leap on Wow, short bursts)",
   "source": "book exercise (enthusiasm chapter)"
  },
  {
@@ -355,7 +389,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "Let's put this BEHIND us… and move forward TOGETHER. ↓ (slow and sink on the close)",
+  "performance": "Let's put this BEHIND us… and move forward TOGETHER. ↘ (slow and sink on the close)",
   "source": "book exercise (enthusiasm chapter)"
  },
  {
@@ -370,7 +404,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "I want to SEE you AGAIN. ↓ (Romeo pattern: lower, slower, warm)",
+  "performance": "I want to SEE you AGAIN. ↘ (Romeo pattern: lower, slower, warm)",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -385,7 +419,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "I was THINKING about YOU. ↓",
+  "performance": "I was THINKING about YOU. ↘",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -400,7 +434,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "I didn't EXPECT you to be like THIS. ↓ (start light, small rise, drop at the end)",
+  "performance": "I didn't EXPECT you to be like THIS. ↘ (start light, small rise, drop at the end)",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -414,7 +448,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "You know exactly what you're DOING. ↓ (keep it light, drop pitch and energy on doing)",
+  "performance": "You know exactly what you're DOING. ↘ (keep it light, drop pitch and energy on doing)",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -428,7 +462,7 @@
   ],
   "pauses": [],
   "ending": "rising",
-  "performance": "You're INTERESTING. ↑ (Rosalind pattern: bright, small upward curve)",
+  "performance": "You're INTERESTING. ↗ (Rosalind pattern: bright, small upward curve)",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -444,7 +478,7 @@
    "me"
   ],
   "ending": "falling",
-  "performance": "Tell me… what you REALLY want. ↓ (Romeo pattern: open and sincere)",
+  "performance": "Tell me… what you REALLY want. ↘ (Romeo pattern: open and sincere)",
   "source": "book exercise (flirting chapter)"
  },
  {
@@ -459,7 +493,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "I'd say my hometown is a LOVELY place to GROW UP. ↓",
+  "performance": "I'd say my hometown is a LOVELY place to GROW UP. ↘",
   "source": "draft from the method's principles (replace with the client's own example)"
  },
  {
@@ -476,7 +510,7 @@
    "is"
   ],
   "ending": "falling",
-  "performance": "One thing I really ENJOY is… spending time OUTDOORS. ↓",
+  "performance": "One thing I really ENJOY is… spending time OUTDOORS. ↘",
   "source": "draft from the method's principles (replace with the client's own example)"
  },
  {
@@ -491,7 +525,7 @@
   ],
   "pauses": [],
   "ending": "falling",
-  "performance": "PEOPLE build change TOGETHER. ↓ (shift from I to we, no rush)",
+  "performance": "PEOPLE build change TOGETHER. ↘ (shift from I to we, no rush)",
   "source": "book exercise (Obama case study)"
  },
  {
@@ -508,7 +542,7 @@
    "decision"
   ],
   "ending": "falling",
-  "performance": "A DECISION… begins CHANGE. ↓",
+  "performance": "A DECISION… begins CHANGE. ↘",
   "source": "book exercise (Obama case study)"
  },
  {
@@ -526,7 +560,7 @@
    "build"
   ],
   "ending": "falling",
-  "performance": "We can BUILD… something EXTRAORDINARY… TOGETHER. ↓ (rhythm builds, resolved landing)",
+  "performance": "We can BUILD… something EXTRAORDINARY… TOGETHER. ↘ (rhythm builds, resolved landing)",
   "source": "draft from the method's principles (replace with the client's own example)"
  }
 ]
