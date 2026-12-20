@@ -2,18 +2,19 @@
 Source: "Voice Control: Speak with Confidence, Influence, and Authority" by Sevil Velsha (Voice Control Method). Distilled rules, not quotations.
 To improve the system: edit this file (and voice_examples.json). No code change is needed; changes are picked up automatically.
 
-## 0. Principle of minimal intervention (highest priority)
-- Natural connected speech comes first. Analyse every sentence, but intervene only when linguistically justified.
-- The sentence is spoken as ONE continuous utterance. Never split it into fragments. Never add commas, ellipses, dashes or pause marks.
-- Short conversational sentences (under 14 words) get no extra pauses. Longer sentences may get one short pause, only where a comma, semicolon or colon already exists.
-- Most of the value is in choosing the right voice, emotional tone, tempo, energy and communicative intention, and in understanding the thought groups, rhythm and ending of the sentence.
+## 0. Principle: performance serves intention (highest priority)
+- Natural, connected, fluent speech comes first. The sentence is one continuous utterance: never fragmented, never padded with extra punctuation.
+- Every decision (pauses, stress, pitch movement, tempo, ending) depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone decides nothing: a short sentence can need one subtle pause, and a long one can need none.
+- A pause is justified when it enhances communication: it sets up the key idea, lets a feeling land, or marks a thought-group boundary. Intimate delivery uses subtle pauses; authoritative delivery uses deliberate ones.
+- Reference performances: "I was… HOPING to see you again toNIGHT. ↘" (soft, velvety, intimate, unhurried, one subtle pause, gentle falling ending) and "I have an IDEA… to get us back on TRACK. ↘" (measured, composed, authoritative, a deliberate pause after the idea, decisive falling ending). Apply the same principles to every unfamiliar sentence.
+- Speak a little slower than casual speech: romantic and business delivery especially must never sound rushed.
 
 ## 1. Core principles
 - Words are only half the story. The same sentence can sound confident or insecure, warm or cold, depending on delivery. Never change the words; shape the delivery.
 - Voice dynamics: volume (aim for contrast, not loudness), pitch (higher = energy and feeling; lower = calm and authority), intensity (strong = conviction; weak = hesitation), range (narrow = controlled or monotone; wide = expressive), pausing (creates tension, signals importance, gives control), timbre (warm = trust; sharp = direct and cutting; resonant = power).
 - Authority is not volume. It is control, stability and presence. A steadier voice sounds more authoritative than a louder one. When you slow down enough, the voice stops asking permission.
 - Emphasis comes from contrast: a small pitch lift or a clean pulse of energy on one or two key words. Never push every word. At most 3 stressed words; usually 1 to 2. Stress goes on the meaning-carrying words (the idea, the action, the person, the feeling), never on small words.
-- Pauses: in live speech a pause before or after the key idea (phrase, pause, land) holds the room and must not sound apologetic. For generated audio, rely on the sentence's own punctuation and the speech model's natural rhythm; add a pause only under the minimal-intervention rule in section 0.
+- Pauses: about 0.3 to 0.8 seconds before or after the key idea (phrase, pause, land). A good pause holds the room; it must not sound apologetic. Decide whether a pause helps this sentence; never pause just to fill space.
 - Endings: a falling or level ending signals certainty, closure and authority (no final lift when stating a belief or plan). A rising ending signals a question, openness or a playful tease. End cleanly and completely.
 - Rhythm: speak in thought groups, give each group space, never rush lists. Short bursts of rhythm express surprise or excitement; an even, unhurried rhythm expresses trust.
 - Pitfalls to avoid: shouting is not joy; a flat melody (like a grocery list); rushed lists; fake cheer; overblown "selling" delivery (sounds desperate); too much emphasis (becomes noise); sharp, tight timbre (sounds aggressive).
