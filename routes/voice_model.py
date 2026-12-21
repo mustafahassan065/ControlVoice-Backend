@@ -371,8 +371,9 @@ Return ONLY valid JSON:
 
 def _dynamic_prompt(text, ctx, vc):
     ctxrule = f'The context is FIXED by the user: "{ctx}". Use it.' if ctx in CONTEXTS else 'If the context is unclear, use "general".'
-    voicerule = {"female": "The user wants a FEMALE voice: choose only a female voice.",
-                 "male": "The user wants a MALE voice: choose only a male voice."}.get(vc, "Choose the voice that best fits the context and emotion.")
+    voicerule = {"female": "The speaker is FEMALE: choose only a female voice. Ideal character: warm, soft, expressive, feminine, natural, emotionally engaging.",
+                 "male": "The speaker is MALE: choose only a male voice. Ideal character: deep, soft, warm, confident, masculine, natural, intimate."}.get(vc, "Choose the voice that best fits the context and emotion.")
+    voicerule += "\nThe voice is the speaker's own voice (the listener may be anyone); never switch the gender the user chose."
     examples = "\n".join(_fmt_example(e) for e in _pick_examples(text, ctx))
     return f"""{ctxrule}
 {voicerule}
@@ -973,20 +974,20 @@ def samples(secret: str = "", text: str = "I was hoping to see you again tonight
 
 
 @router.get("/benchmarks", response_class=HTMLResponse)
-def benchmarks(secret: str = "", voice: str = "female", models: str = "", ctxvoice: str = ""):
-    """/voice-model/benchmarks?secret=<CRON_SECRET>&voice=female   (voice=male for the male voices)
+def benchmarks(secret: str = "", voice: str = "both", models: str = "", ctxvoice: str = ""):
+    """/voice-model/benchmarks?secret=<CRON_SECRET>   (both female and male; add &voice=male or &voice=female for one)
     The two reference sentences, on the standard model AND on eleven_v3 (or &models=a,b), with the plan, the exact text and settings sent to
     ElevenLabs, the time each stage took, and the audio. Use it to compare the models and to send samples."""
     _need_secret(secret)
-    vc = voice if voice in ("female", "male") else "female"
+    vcs = [voice] if voice in ("female", "male") else ["female", "male"]
     mlist = [m.strip() for m in (models or "eleven_multilingual_v2,eleven_v3").split(",") if m.strip()]
     blocks = []
-    for b in BENCHMARKS:
+    for b, vc in [(b, v) for v in vcs for b in BENCHMARKS]:
         t0 = time.time()
         interp, tokens = _interpret(b["text"], b["context"], vc)
         a_ms = round((time.time() - t0) * 1000)
         plan = {k: interp.get(k) for k in ("context", "intention", "emotion", "voice", "tempo", "intensity", "pitch_variation", "stress", "pauses", "ending", "performance")}
-        blocks.append(f'<h2>{_html.escape(CONTEXTS[b["context"]]["label"])}</h2><p><b>{_html.escape(b["text"])}</b><br><small>reference: {_html.escape(b["reference"])} · {_html.escape(b["brief"])}</small></p>'
+        blocks.append(f'<h2>{_html.escape(CONTEXTS[b["context"]]["label"])} · {vc} voice</h2><p><b>{_html.escape(b["text"])}</b><br><small>reference: {_html.escape(b["reference"])} · {_html.escape(b["brief"])}</small></p>'
                       f'<code>analysis: {a_ms} ms{" (cached)" if not tokens else f", {tokens} tokens"}\nplan: {_html.escape(json.dumps(plan, ensure_ascii=False))}</code>')
         for m in mlist:
             try:
