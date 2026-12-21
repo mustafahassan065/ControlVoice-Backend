@@ -10,6 +10,8 @@ elevenlabs key permissions: Text to Speech (required) + Voices: read (optional; 
 voices:     voice_approved.json (optional) = {"approved": ["lily_f", "george_m", ...]}  only these voices are ever used; nothing falls back to an unapproved voice
 tuning:    VM_SPEED_SCALE (multiplier on every speaking speed, default 1.0), VM_STRESS_CAPS=0 (no capitals for stress on v3), VM_TAGS=0 (no v3 emotion tag),
            VM_END_PUNCT=0 (never add a final full stop), VM_VOICE_<KEY>=<voice id> (swap one voice id without editing code, e.g. VM_VOICE_LILY_F)
+streaming:  the page asks for stream=true: the server analyses the sentence, then the browser plays the recording while ElevenLabs is still generating it.
+           If you use nginx add  proxy_buffering off;  for /voice-model/stream (the code also sends X-Accel-Buffering: no). VM_STREAM_SECRET (optional, signs the short-lived stream links; default CRON_SECRET)
 optional:  ELEVENLABS_MODEL (default eleven_multilingual_v2), VM_USD_PER_CREDIT (default 0.0003 = $0.30 per 1,000 credits, only for the cost log),
            VM_FREE_DAILY_GENS (default 400, max free demos per day for the whole site), VM_CACHE_DIR (default ./vm_cache),
            CRON_SECRET (protects /voice-model/stats)
@@ -19,6 +21,7 @@ Paid (weekly $4.99 / monthly $9.99 via Stripe Payment Links): 1,000 characters p
 """
 import base64
 import hashlib
+import hmac
 import html as _html
 import json
 import os
@@ -32,7 +35,7 @@ from typing import Optional
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Text, func
 from sqlalchemy.orm import Session
@@ -364,8 +367,7 @@ Return ONLY valid JSON:
  "stress": [ the exact words (as typed) that carry the logical stress ],
  "pauses": [ {{"after_word": the exact word (as typed) after which to pause, "length": "short" | "medium" | "long"}} ],
  "ending": "falling" | "rising" | "level",
- "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[calmly]" "[confidently]" "[firmly]",
- "performance": the sentence written with CAPITALS for stress, … for pauses and ↘ or ↗ at the end
+ "tag": a 1-3 word delivery tag in square brackets for an expressive model, e.g. "[softly]" "[warmly]" "[calmly]" "[confidently]" "[firmly]"
 }}"""
 
 
@@ -419,6 +421,12 @@ def _find_word(words, token, start=0):
     return None
 
 
+def _perf(words, d):
+    pa = {q["after_word"] for q in d.get("pauses", [])}
+    out = [(w.upper() if i in d.get("stress", []) else w) + ("…" if i in pa else "") for i, w in enumerate(words)]
+    return " ".join(out) + {"falling": " ↘", "rising": " ↗"}.get(d.get("ending"), "")
+
+
 def _finish(d, ctx, vc, text=""):
     """Validates the model's answer (sane values, words that exist in the sentence) and blends it with the context profile.
     Pauses and stress are NOT limited by sentence length: the intelligence decides them from intention and meaning."""
@@ -454,14 +462,14 @@ def _finish(d, ctx, vc, text=""):
     d["pauses"] = ps[:3]
     if d.get("ending") not in ("falling", "rising", "level"):
         d["ending"] = "falling"
-    d["performance"] = str(d.get("performance") or "")[:300]
+    d["performance"] = _perf(words, d)          # readable score of the plan, built here (the model does not have to write it: shorter, faster answer)
     return d
 
 
 def _interpret(text, ctx="auto", vc="auto"):
     """Returns (interpretation dict, tokens used). Interpretations are cached on disk by sentence + context + voice + knowledge-base version."""
     kb = _knowledge()
-    path = os.path.join(CACHE_DIR, "i4_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}|{vc}") + ".json")
+    path = os.path.join(CACHE_DIR, "i5_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}|{vc}") + ".json")
     try:
         if os.path.exists(path):
             with open(path) as f:
@@ -472,7 +480,7 @@ def _interpret(text, ctx="auto", vc="auto"):
     if not key:
         return _finish(_fallback(ctx, vc), ctx, vc, text), 0
     try:
-        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 350, "response_format": {"type": "json_object"},
+        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 260, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": _static_prompt()}, {"role": "user", "content": _dynamic_prompt(text, ctx, vc)}]}
         r = _client().post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body, timeout=25)
         if r.status_code >= 300:
@@ -552,12 +560,16 @@ class _VoiceMissing(RuntimeError):
     pass
 
 
+def _audio_path(shaped, voice, model, settings):
+    return os.path.join(CACHE_DIR, "a_" + _hash(json.dumps([shaped, voice, model, settings], sort_keys=True)) + ".mp3")
+
+
 def _tts(shaped, voice, model, settings):
     """One ElevenLabs request for the whole utterance (cached on disk). Returns (mp3, cached, credits)."""
     key = os.getenv("ELEVENLABS_API_KEY")
     if not key:
         raise RuntimeError("ELEVENLABS_API_KEY missing")
-    path = os.path.join(CACHE_DIR, "a_" + _hash(json.dumps([shaped, voice, model, settings], sort_keys=True)) + ".mp3")
+    path = _audio_path(shaped, voice, model, settings)
     if os.path.exists(path):
         with open(path, "rb") as f:
             return f.read(), True, 0.0
@@ -606,14 +618,21 @@ def _synthesize(text, interp, model=None):
     raise RuntimeError(last or "no approved voice available")
 
 
-def _produce(text, ctx="auto", vc="auto", check=False):
-    """moderation (parallel) + interpret + synthesize. Returns (mp3, info); info has the cost fields and the time of each stage."""
+def _prepare(text, ctx, vc, check):
+    """moderation (parallel) + analysis. Returns (interpretation, tokens, analysis ms)."""
     t0 = time.time()
     with ThreadPoolExecutor(max_workers=1) as ex:
         fut = ex.submit(_moderated_ok, text) if check else None          # runs at the same time as the analysis
         interp, tokens = _interpret(text, ctx, vc)
         if fut is not None and not fut.result():
             _err(400, "not_allowed")
+    return interp, tokens, round((time.time() - t0) * 1000)
+
+
+def _produce(text, ctx="auto", vc="auto", check=False):
+    """moderation (parallel) + interpret + synthesize. Returns (mp3, info); info has the cost fields and the time of each stage."""
+    t0 = time.time()
+    interp, tokens, _a = _prepare(text, ctx, vc, check)
     t1 = time.time()
     audio, cached, credits, model = _synthesize(text, interp)
     t2 = time.time()
@@ -624,6 +643,55 @@ def _produce(text, ctx="auto", vc="auto", check=False):
     return audio, {"voice": interp["voice"], "model": model, "cached": cached, "credits": credits, "tokens": tokens,
                    "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
                    "context": CONTEXTS[interp["context"]]["label"], "plan": interp, "timing": timing}
+
+
+# ═════════════════════════════ STREAMING (playback starts while ElevenLabs is still generating) ═════════════════════════════
+STREAM_TTL = 600
+
+
+def _sign_key():
+    return (os.getenv("VM_STREAM_SECRET") or os.getenv("CRON_SECRET") or os.getenv("OPENAI_API_KEY") or "vm-stream").encode()
+
+
+def _sign(req):
+    body = base64.urlsafe_b64encode(json.dumps(req, separators=(",", ":")).encode()).decode().rstrip("=")
+    return body + "." + hmac.new(_sign_key(), body.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def _unsign(tok):
+    try:
+        body, mac = tok.rsplit(".", 1)
+        if not hmac.compare_digest(mac, hmac.new(_sign_key(), body.encode(), hashlib.sha256).hexdigest()[:32]):
+            return None
+        req = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+        return req if req.get("exp", 0) > time.time() else None
+    except Exception:
+        return None
+
+
+def _plan_stream(text, ctx, vc, check):
+    """Analysis only (moderation in parallel). Returns (stream request, mp3 or None, info). If the recording already exists it is returned at once."""
+    interp, tokens, a_ms = _prepare(text, ctx, vc, check)
+    model = _model()
+    shaped, settings = _shape(text, interp, model)
+    vid = _voice_id(interp["voice"])
+    path = _audio_path(shaped, vid, model, settings)
+    info = {"voice": interp["voice"], "model": model, "cached": False, "credits": float(len(shaped)), "tokens": tokens,
+            "cost": round(len(shaped) * CONFIG["usdPerCredit"] + tokens * 0.0000004, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
+            "context": CONTEXTS[interp["context"]]["label"], "plan": interp, "timing": {"analysisMs": a_ms}}
+    print(f"[voice-model] timing analysis={a_ms}ms (stream) analysis_tokens={tokens} model={model}")
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            info.update(cached=True, credits=0.0, cost=round(tokens * 0.0000004, 6))
+            return None, f.read(), info
+    req = {"text": shaped, "voice": vid, "model": model, "settings": settings, "exp": int(time.time()) + STREAM_TTL}
+    return req, None, info
+
+
+def _stream_payload(req, gen_id, info, **extra):
+    req = dict(req, g=gen_id)
+    return dict({"stream": "/voice-model/stream?t=" + _sign(req), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"),
+                 "timing": info.get("timing")}, **extra)
 
 
 def _opts(context, voice):
@@ -655,6 +723,7 @@ class FreeIn(BaseModel):
     sentence: str
     context: Optional[str] = "auto"
     voice: Optional[str] = "auto"
+    stream: Optional[bool] = False
 
 
 def _free_used(db, user):
@@ -680,18 +749,25 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
             _err(429, "ip_limit")
     if (db.query(func.count(VmGen.id)).filter(VmGen.kind == "free", VmGen.created_at >= today).scalar() or 0) >= CONFIG["freeDailyGens"]:
         _err(503, "busy")
+    req = None
     try:
-        audio, info = _produce(text, ctx, vc, check=(h not in used))
+        if b.stream:
+            req, audio, info = _plan_stream(text, ctx, vc, check=(h not in used))
+        else:
+            audio, info = _produce(text, ctx, vc, check=(h not in used))
     except HTTPException:
         raise
     except Exception as e:
         print(f"[voice-model] free failed: {e}")
         _err(502, "unavailable")            # nothing is counted when generation fails
-    db.add(VmGen(kind="free", user_id=user.id, ip=ip, text_hash=h, chars=len(text), counted_chars=0, voice=info["voice"], model=info["model"],
-                 cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"]))
+    row = VmGen(kind="free", user_id=user.id, ip=ip, text_hash=h, chars=len(text), counted_chars=0, voice=info["voice"], model=info["model"],
+                cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"])
+    db.add(row)
     db.commit()
     _remember_voice(db, user, vc)
     left = max(0, CONFIG["freeSentences"] - len(used | {h}))
+    if req:
+        return _stream_payload(req, row.id, info, left=left)
     return _payload(audio, info, left=left)
 
 
@@ -866,6 +942,7 @@ class GenIn(BaseModel):
     sentence: str
     context: Optional[str] = "auto"
     voice: Optional[str] = "auto"
+    stream: Optional[bool] = False
 
 
 @router.post("/generate")
@@ -883,19 +960,97 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
     used = _used_today(db, user)
     if not repeat and used + len(text) > CONFIG["dailyChars"]:
         _err(403, "daily_limit")
+    req = None
     try:
-        audio, info = _produce(text, ctx, vc, check=not repeat)
+        if b.stream:
+            req, audio, info = _plan_stream(text, ctx, vc, check=not repeat)
+        else:
+            audio, info = _produce(text, ctx, vc, check=not repeat)
     except HTTPException:
         raise
     except Exception as e:
         print(f"[voice-model] member failed: {e}")
         _err(502, "unavailable")
     counted = 0 if repeat else len(text)
-    db.add(VmGen(kind="member", user_id=user.id, ip=_ip(request), text_hash=h, chars=len(text), counted_chars=counted, voice=info["voice"],
-                 model=info["model"], cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"]))
+    row = VmGen(kind="member", user_id=user.id, ip=_ip(request), text_hash=h, chars=len(text), counted_chars=counted, voice=info["voice"],
+                model=info["model"], cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"])
+    db.add(row)
     db.commit()
     _remember_voice(db, user, vc)
-    return _payload(audio, info, usedToday=used + counted, dailyLimit=CONFIG["dailyChars"])
+    extra = {"usedToday": used + counted, "dailyLimit": CONFIG["dailyChars"]}
+    if req:
+        return _stream_payload(req, row.id, info, **extra)
+    return _payload(audio, info, **extra)
+
+
+@router.get("/stream")
+def stream(t: str = "", db: Session = Depends(get_db)):
+    """The recording, sent to the browser while ElevenLabs is still generating it. The link is signed, short-lived and made by /free or /generate.
+    The finished recording is cached on disk, so Replay and repeats cost nothing. If ElevenLabs refuses, the sentence is not counted."""
+    t0 = time.time()
+    req = _unsign(t)
+    if not req:
+        _err(403, "expired")
+    shaped, vid, model, settings = req["text"], req["voice"], req["model"], req["settings"]
+    path = _audio_path(shaped, vid, model, settings)
+    heads = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            return Response(content=f.read(), media_type="audio/mpeg", headers=heads)
+    key = os.getenv("ELEVENLABS_API_KEY")
+
+    def refund():
+        try:
+            if req.get("g"):
+                db.query(VmGen).filter(VmGen.id == req["g"]).delete()
+                db.commit()
+        except Exception:
+            db.rollback()
+
+    if not key:
+        refund()
+        _err(502, "unavailable")
+    try:
+        c = _client()
+        r = c.send(c.build_request("POST", f"https://api.elevenlabs.io/v1/text-to-speech/{vid}/stream", params={"output_format": "mp3_44100_128"},
+                                   headers={"xi-api-key": key, "Content-Type": "application/json", "Accept": "audio/mpeg"},
+                                   json={"text": shaped, "model_id": model, "voice_settings": settings}), stream=True)
+    except Exception as e:
+        print(f"[voice-model] stream failed: {e}")
+        refund()
+        _err(502, "unavailable")
+    if r.status_code >= 300:
+        try:
+            print(f"[voice-model] stream elevenlabs {r.status_code}: {r.read()[:300]!r}")
+        finally:
+            r.close()
+        refund()
+        _err(502, "unavailable")
+    print(f"[voice-model] ElevenLabs stream: model={model} voice={vid} headers_after={round((time.time() - t0) * 1000)}ms text={json.dumps(shaped, ensure_ascii=False)}")
+
+    def gen():
+        buf, ok, first = bytearray(), False, True
+        try:
+            for chunk in r.iter_bytes():
+                if first:
+                    first = False
+                    print(f"[voice-model] timing stream first_audio_chunk={round((time.time() - t0) * 1000)}ms")
+                buf += chunk
+                yield chunk
+            ok = True
+        finally:
+            r.close()
+            if ok and buf:
+                try:
+                    os.makedirs(CACHE_DIR, exist_ok=True)
+                    with open(path + ".tmp", "wb") as f:
+                        f.write(buf)
+                    os.replace(path + ".tmp", path)
+                except Exception as e:
+                    print(f"[voice-model] cache write: {e}")
+                print(f"[voice-model] timing stream complete={round((time.time() - t0) * 1000)}ms")
+
+    return StreamingResponse(gen(), media_type="audio/mpeg", headers=heads)
 
 
 # ═══════════════════════════════════════════ COST REPORT (you only) ═══════════════════════════════════════════
