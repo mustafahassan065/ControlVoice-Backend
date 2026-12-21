@@ -6,15 +6,15 @@
   "tone": "soft, warm, velvety, intimate",
   "tempo": "slow",
   "stress": [
-   "hoping",
-   "tonight"
+   "hoping"
   ],
   "pauses": [
    "was"
   ],
   "ending": "falling",
-  "performance": "I was… HOPING to see you again toNIGHT. ↘",
-  "source": "client benchmark"
+  "performance": "I was… HOPING to see you again tonight. ↘",
+  "source": "client approved example",
+  "tags": "[warmly] [softly]"
  },
  {
   "sentence": "I have an idea to get us back on track.",
@@ -31,7 +31,8 @@
   ],
   "ending": "falling",
   "performance": "I have an IDEA… to get us back on TRACK. ↘",
-  "source": "client benchmark"
+  "source": "client benchmark",
+  "tags": "[calmly] [confidently]"
  },
  {
   "sentence": "I have a plan to save this project.",
@@ -562,5 +563,316 @@
   "ending": "falling",
   "performance": "We can BUILD… something EXTRAORDINARY… TOGETHER. ↘ (rhythm builds, resolved landing)",
   "source": "draft from the method's principles (replace with the client's own example)"
+ },
+ {
+  "sentence": "Let's walk through the numbers before we decide.",
+  "context": "business",
+  "intention": "set a calm, shared process",
+  "tone": "calm, composed",
+  "tempo": "moderate",
+  "stress": [
+   "numbers"
+  ],
+  "pauses": [
+   "THROUGH"
+  ],
+  "ending": "falling",
+  "performance": "Let's walk THROUGH… the NUMBERS before we decide. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I would like to propose a different approach.",
+  "context": "business",
+  "intention": "introduce a new idea with authority",
+  "tone": "measured, confident",
+  "tempo": "moderate",
+  "stress": [
+   "different"
+  ],
+  "pauses": [
+   "propose"
+  ],
+  "ending": "falling",
+  "performance": "I would like to propose… a DIFFERENT approach. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "This is the moment we have been building toward.",
+  "context": "presentation",
+  "intention": "mark an important milestone",
+  "tone": "authoritative, engaging",
+  "tempo": "moderate",
+  "stress": [
+   "moment"
+  ],
+  "pauses": [
+   "is"
+  ],
+  "ending": "falling",
+  "performance": "This is… the MOMENT we have been building toward. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Our results speak for themselves.",
+  "context": "presentation",
+  "intention": "state achievement with quiet authority",
+  "tone": "grounded, charismatic",
+  "tempo": "moderate",
+  "stress": [
+   "results"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Our RESULTS speak for themselves. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I am excited about the chance to join your team.",
+  "context": "interview",
+  "intention": "show genuine enthusiasm with composure",
+  "tone": "warm, assured",
+  "tempo": "moderate",
+  "stress": [
+   "excited",
+   "team"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I am EXCITED about the chance to join your TEAM. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I led a project that cut our costs by twenty percent.",
+  "context": "interview",
+  "intention": "show competence and results",
+  "tone": "competent, steady",
+  "tempo": "moderate",
+  "stress": [
+   "led",
+   "twenty percent"
+  ],
+  "pauses": [
+   "project"
+  ],
+  "ending": "falling",
+  "performance": "I LED a project… that cut our costs by TWENTY percent. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "You look absolutely beautiful tonight.",
+  "context": "romantic",
+  "intention": "give a sincere compliment, intimate",
+  "tone": "soft, warm, sincere",
+  "tempo": "slow",
+  "stress": [
+   "beautiful"
+  ],
+  "pauses": [
+   "absolutely"
+  ],
+  "ending": "falling",
+  "performance": "You look absolutely… BEAUTIFUL tonight. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I have been thinking about you all day.",
+  "context": "romantic",
+  "intention": "share vulnerability and affection",
+  "tone": "soft, warm, honest",
+  "tempo": "slow",
+  "stress": [
+   "thinking",
+   "you"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "I have been THINKING about YOU all day. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Would you like to have dinner with me?",
+  "context": "romantic",
+  "intention": "invite warmly, hopeful but relaxed",
+  "tone": "warm, gentle, inviting",
+  "tempo": "slow",
+  "stress": [
+   "dinner"
+  ],
+  "pauses": [
+   "like"
+  ],
+  "ending": "rising",
+  "performance": "Would you like… to have DINNER with me? ↗",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I just wanted to hear your voice.",
+  "context": "romantic",
+  "intention": "express closeness, simple honesty",
+  "tone": "soft, intimate",
+  "tempo": "slow",
+  "stress": [
+   "hear"
+  ],
+  "pauses": [
+   "wanted"
+  ],
+  "ending": "falling",
+  "performance": "I just wanted… to HEAR your voice. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I understand your position, and I have a counter proposal.",
+  "context": "negotiation",
+  "intention": "stay calm and open a counter",
+  "tone": "composed, controlled",
+  "tempo": "slow",
+  "stress": [
+   "counter proposal"
+  ],
+  "pauses": [
+   "position"
+  ],
+  "ending": "falling",
+  "performance": "I understand your position… and I have a COUNTER PROPOSAL. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "That number does not work for us.",
+  "context": "negotiation",
+  "intention": "decline firmly without heat",
+  "tone": "firm, calm",
+  "tempo": "slow",
+  "stress": [
+   "not"
+  ],
+  "pauses": [
+   "number"
+  ],
+  "ending": "falling",
+  "performance": "That number… does NOT work for us. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "It is so good to see you!",
+  "context": "friendly",
+  "intention": "greet with warm delight",
+  "tone": "bright, warm, spontaneous",
+  "tempo": "medium",
+  "stress": [
+   "good",
+   "you"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "It is so GOOD to see YOU! ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Do you want to grab a coffee later?",
+  "context": "friendly",
+  "intention": "casual invitation",
+  "tone": "relaxed, friendly",
+  "tempo": "medium",
+  "stress": [
+   "coffee"
+  ],
+  "pauses": [],
+  "ending": "rising",
+  "performance": "Do you want to grab a COFFEE later? ↗",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "I enjoy reading because it helps me relax.",
+  "context": "ielts",
+  "intention": "give a clear, fluent personal reason",
+  "tone": "fluent, natural",
+  "tempo": "moderate",
+  "stress": [
+   "reading",
+   "relax"
+  ],
+  "pauses": [
+   "READING"
+  ],
+  "ending": "falling",
+  "performance": "I enjoy READING… because it helps me RELAX. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "In my opinion, technology has changed how we learn.",
+  "context": "ielts",
+  "intention": "state an opinion clearly",
+  "tone": "clear, calm, articulate",
+  "tempo": "moderate",
+  "stress": [
+   "technology",
+   "learn"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "In my opinion, TECHNOLOGY has changed how we LEARN. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Together, we can change the future.",
+  "context": "public",
+  "intention": "inspire a group",
+  "tone": "inspiring, resolute",
+  "tempo": "moderate",
+  "stress": [
+   "together",
+   "change"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "TOGETHER, we can CHANGE the future. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Courage is not the absence of fear.",
+  "context": "public",
+  "intention": "make a memorable statement",
+  "tone": "dynamic, compelling",
+  "tempo": "moderate",
+  "stress": [
+   "courage",
+   "absence"
+  ],
+  "pauses": [
+   "ABSENCE"
+  ],
+  "ending": "falling",
+  "performance": "COURAGE is not the ABSENCE… of fear. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "Thank you so much for helping me today.",
+  "context": "friendly",
+  "intention": "express heartfelt thanks",
+  "tone": "warm, sincere",
+  "tempo": "medium",
+  "stress": [
+   "so much",
+   "helping"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "Thank you SO MUCH for HELPING me today. ↘",
+  "source": "draft from principles (to be reviewed)"
+ },
+ {
+  "sentence": "We need to move quickly on this.",
+  "context": "business",
+  "intention": "convey urgency without panic",
+  "tone": "calm, firm",
+  "tempo": "moderate",
+  "stress": [
+   "quickly"
+  ],
+  "pauses": [],
+  "ending": "falling",
+  "performance": "We need to move QUICKLY on this. ↘",
+  "source": "draft from principles (to be reviewed)"
  }
 ]
