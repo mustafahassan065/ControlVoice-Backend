@@ -20,7 +20,7 @@
   "sentence": "I have an idea to get us back on track.",
   "context": "business",
   "intention": "show leadership and offer a way forward",
-  "tone": "measured, composed, confident, authoritative",
+  "tone": "confident, natural, determined, authoritative",
   "tempo": "moderate",
   "stress": [
    "idea",
@@ -32,7 +32,7 @@
   "ending": "falling",
   "performance": "I have an IDEA… to get us back on TRACK. ↘",
   "source": "client benchmark",
-  "tags": "[calmly] [confidently]"
+  "tags": "[confidently] [firmly]"
  },
  {
   "sentence": "I have a plan to save this project.",
