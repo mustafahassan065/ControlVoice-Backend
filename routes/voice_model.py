@@ -72,6 +72,25 @@ VOICES = {
     "daniel_m":  {"gender": "male",   "name": "Daniel",  "id": "onwK4e9ZLuTAKqWW03F9", "desc": "steady, articulate, authoritative male voice (presentations, public speaking, exams)"},
     "eric_m":    {"gender": "male",   "name": "Eric",    "id": "cjVigY5qzO86Huf0OWal", "desc": "smooth, trustworthy, approachable male voice (interview, friendly)"},
 }
+# Per-voice calibration. The SAME plan (tags, stress, pauses, ending) goes to every voice; a voice may need its own technical settings because
+# ElevenLabs voices react differently to the same instruction. Keys: stability (fixed value instead of the plan's), stability_max (never more creative than this),
+# fall_tag (optional tag put before the last clause of a statement to help the voice land with a falling tone, e.g. "[gently]"), no_final_caps (do not write the last word in capitals).
+# Override without code: VM_CAL_<VOICEKEY>_<SETTING>, e.g. VM_CAL_HEATHER_F_STABILITY=0.5   VM_CAL_HEATHER_F_FALL_TAG="[calmly]". Test every change with /voice-model/lab&voice=both.
+VOICE_CAL = {
+    "heather_f": {"stability_max": 0.5},
+}
+
+
+def _cal(voice_key, name, default=None):
+    v = os.getenv(f"VM_CAL_{str(voice_key).upper()}_{name.upper()}")
+    if v is not None and v != "":
+        try:
+            return float(v) if name in ("stability", "stability_max") else (v.lower() in ("1", "true", "yes") if name == "no_final_caps" else v)
+        except ValueError:
+            return default
+    return VOICE_CAL.get(voice_key, {}).get(name, default)
+
+
 # Heather is a Voice Library voice: open https://elevenlabs.io/voices/plP9aw1rizYgjFfuvLQ7 and click "Add to my voices" (once) so your API key can use her.
 
 # Not used in production. They only appear on /voice-model/samples so they can be listened to and compared.
@@ -391,7 +410,9 @@ HOW TO DECIDE
 1. Analyse the vocabulary, the meaning, the emotional intention and the likely situation.
 2. Every delivery decision depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone never decides anything.
 3. Decide: the context, the intention, the emotional tone, the words that need logical stress, where a pause helps and how long, the pitch movement, the terminal intonation (ending), and the tempo, rhythm and energy.
-4. Avoid unnecessary pauses, excessive emphasis, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 to 2 pauses and 1 to 2 stressed words.
+4. COORDINATE everything from the one intention: the emotion decides the tags and the energy; the meaning decides the logical stress; the stress and the thought groups decide the pauses; the tempo follows the emotion; the pitch movement lands on the nuclear word and the ending follows it. Confident or authoritative intention: firm tags, comma pause, falling ending, no sighs or breath. Intimate or vulnerable intention: soft tags, "..." pause, an audible sigh or breath tag such as [sighs] or [exhales] is allowed once at the start, and the ending still FALLS gently. A statement ALWAYS ends falling, in every context and for every voice.
+4b. Pause rules (hard): never after the first word of the sentence, never after a pronoun, article, auxiliary or preposition in a business-type context, never in the last two words. A pause separates thought groups ("I have a PLAN, to save this PROJECT."), it never cuts one ("I... have a plan").
+5. Avoid unnecessary pauses, excessive emphasis, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 to 2 pauses and 1 to 2 stressed words.
 
 HOW TO WRITE THE "text" INSTRUCTION (ElevenLabs expressive model)
 - Keep every word of the customer's sentence, in the same order. Never add, remove or change a word. Do not add dashes or other punctuation, and no comma except the single brief-pause comma described below.
@@ -421,8 +442,9 @@ Return ONLY valid JSON:
 def _dynamic_prompt(text, ctx, vc):
     ctxrule = f'The context is FIXED by the user: "{ctx}". Use it.' if ctx in CONTEXTS else 'If the context is unclear, use "general".'
     voicerule = {"female": "The speaker is FEMALE: choose only a female voice. Ideal character: warm, soft, expressive, feminine, natural, emotionally engaging.",
-                 "male": "The speaker is MALE: choose only a male voice. Ideal character: deep, soft, warm, confident, masculine, natural, intimate."}.get(vc, "Choose the voice that best fits the context and emotion.")
-    voicerule += "\nThe voice is the speaker's own voice (the listener may be anyone); never switch the gender the user chose."
+                 "male": "The speaker is MALE: choose only a male voice. Ideal character: deep, soft, warm, confident, masculine, natural, intimate."}.get(vc, "The plan must not depend on the voice: the same sentence and context will be performed by a female or a male voice, so decide the plan only from the communicative intention, the meaning and the emotion.")
+    if vc in ("female", "male"):
+        voicerule += "\nThe voice is the speaker's own voice (the listener may be anyone); never switch the gender the user chose."
     examples = "\n".join(_fmt_example(e) for e in _pick_examples(text, ctx))
     return f"""{ctxrule}
 {voicerule}
@@ -506,6 +528,32 @@ def _parse_text(words, ai_text):
     return tags[:3], stress, pauses
 
 
+_NO_PAUSE_AFTER = set("""i you he she it we they me him her us them my your his its our their this that these those a an the and or but so if as of to in on at for with from by
+is are was were be been am do does did have has had will would can could should shall may might must not no""".split())
+
+
+def _sane_pauses(words, ps, key):
+    """The one rule set for pauses, for every voice and every sentence. A pause is a break between thought groups, never inside one:
+    - never after the FIRST word ("I | have a plan") and never within the last two words (it would lift the ending);
+    - brief pauses (business-type contexts, a comma) only after a content word, never after a pronoun, auxiliary, article or preposition;
+    - intimate pauses ("...") may follow a short word (the approved "I was... HOPING"), but never a lone pronoun at the start;
+    - at least two words between two pauses. Returns the accepted word indexes."""
+    brief = key in BRIEF_PAUSE
+    out = []
+    for i in sorted(set(ps)):
+        if not (1 <= i <= len(words) - 3):
+            continue
+        w = _nw(words[i])
+        if brief and w in _NO_PAUSE_AFTER:
+            continue
+        if not brief and i == 1 and _nw(words[0]) in ("i",) and w in ("a", "an", "the", "to", "of"):
+            continue
+        if out and i - out[-1] < 3:
+            continue
+        out.append(i)
+    return out
+
+
 def _finish(d, ctx, vc, text=""):
     """Validates the model's answer and blends it with the context profile. The instruction text is parsed back into stress words, pauses and tags;
     pauses and stress are NOT limited by sentence length: the intelligence decides them from intention and meaning."""
@@ -524,7 +572,7 @@ def _finish(d, ctx, vc, text=""):
         tags, st, ps = parsed
         d["stress"] = st[:3]
         brief = "short" if key in BRIEF_PAUSE else "medium"
-        d["pauses"] = [{"after_word": i, "length": brief} for i in ps[:3]]
+        d["pauses"] = [{"after_word": i, "length": brief} for i in _sane_pauses(words, ps, key)[:3]]
     else:                                                     # the AI's text did not keep the words: fall back to the separate fields if present
         tags, st, ps = [], [], []
         for x in (d.get("stress") or [])[:6]:
@@ -543,7 +591,8 @@ def _finish(d, ctx, vc, text=""):
                 i = None
             if i is not None and i < len(words) - 1 and all(i != x["after_word"] for x in ps):
                 ps.append({"after_word": i, "length": q.get("length") if q.get("length") in ("short", "medium", "long") else "medium"})
-        d["pauses"] = ps[:3]
+        keep = set(_sane_pauses(words, [x["after_word"] for x in ps], key))
+        d["pauses"] = [x for x in ps if x["after_word"] in keep][:3]
         tags = _TAG_RE.findall(str(d.get("tag") or ""))
     d["tags"] = (tags or _TAG_RE.findall(p["tag"]))[:3]
     if d.get("ending") not in ("falling", "rising", "level"):
@@ -558,9 +607,18 @@ def _finish(d, ctx, vc, text=""):
 
 
 def _interpret(text, ctx="auto", vc="auto"):
-    """Returns (interpretation dict, tokens used). Interpretations are cached on disk by sentence + context + voice + knowledge-base version."""
+    """Returns (interpretation dict, tokens used). The delivery plan (context, intention, tags, stress, pauses, ending) is decided ONCE per sentence and context,
+    independently of the voice, so a female and a male voice always receive the same communicative plan. Only the voice itself is chosen by gender afterwards."""
+    d, tokens = _plan_core(text, ctx)
+    d = dict(d)
+    d["voice"] = _choose_voice(d.get("voice"), vc, d.get("context", "general"))
+    return d, tokens
+
+
+def _plan_core(text, ctx):
+    vc = "auto"
     kb = _knowledge()
-    path = os.path.join(CACHE_DIR, "i6_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}|{vc}") + ".json")
+    path = os.path.join(CACHE_DIR, "i7_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}") + ".json")
     try:
         if os.path.exists(path):
             with open(path) as f:
@@ -629,6 +687,12 @@ def _shape(text, interp, model):
                     out[-1] = out[-1] + ("," if brief else "...")          # brief pause = comma, soft or dramatic pause = "..."
             else:
                 out.append(f'<break time="{pause[i]:.1f}s" />')
+    vk = interp.get("voice")
+    if expr and _cal(vk, "no_final_caps", False) and out:
+        out[-1] = words[-1]
+    ftag = str(_cal(vk, "fall_tag", "") or "").strip() if (expr and interp.get("ending") in ("falling", "level") and not text.rstrip().endswith("?")) else ""
+    if ftag and re.fullmatch(r"\[[^\[\]]{2,28}\]", ftag) and len(out) >= 5:
+        out.insert(len(out) - 2, ftag)                     # optional landing cue before the last two words (off unless set for this voice)
     shaped = " ".join(out)
     if os.getenv("VM_END_PUNCT", "1") != "0" and interp.get("ending") in ("falling", "level") and shaped and shaped[-1] not in ".!?…":
         shaped += "."          # a statement with no final punctuation: a full stop lets the voice land (punctuation only, no word changes)
@@ -640,6 +704,12 @@ def _shape(text, interp, model):
     if expr:
         mix = (inten + pitch) / 2
         stability = 0.0 if mix > 0.66 else 0.5            # expressive models accept 0.0 (creative) / 0.5 (natural) / 1.0 (robust); 1.0 hides the tags
+        vk = interp.get("voice")
+        fixed, cap = _cal(vk, "stability"), _cal(vk, "stability_max")
+        if fixed is not None:
+            stability = fixed
+        elif cap is not None:
+            stability = max(stability, cap)               # "stability_max" = the most expressive setting this voice may use (0.5 stops 0.0 on a voice that drifts upward)
         settings = {"stability": stability, "similarity_boost": 0.8}
         if not v4:                                        # Eleven v4 has no style or speed control
             settings.update(style=round(0.10 + 0.45 * inten, 2), use_speaker_boost=True)
@@ -1468,13 +1538,40 @@ def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "
     that is sent to ElevenLabs, the settings, the time of each stage, and the audio. &audio=0 shows the analysis and the instruction only (no ElevenLabs cost).
     &voice=male|female   &ctx=auto|romantic|business|...   &model=eleven_v4 (default: the model in .env)."""
     _need_secret(secret)
+    both = voice == "both"
     vc = voice if voice in ("female", "male") else "female"
     c = ctx if ctx in CONTEXTS else "auto"
     mdl = model.strip() or _model()
     lines = [" ".join(x.split())[:CONFIG["maxChars"]] for x in (sentences or _LAB_DEFAULT).replace("|", "\n").splitlines()]
     lines = [x for x in lines if x][:40]
 
+    def pair(text):
+        """Same plan, both voices: shows whether the instruction and the settings sent to ElevenLabs are identical, and what differs."""
+        try:
+            fi, tokens = _interpret(text, c, "female")
+            mi, _t = _interpret(text, c, "male")
+        except Exception as e:
+            return f'<div class="r"><b>{_html.escape(text)}</b><br><em>analysis failed: {_html.escape(str(e)[:160])}</em></div>'
+        fs, fset = _shape(text, fi, mdl)
+        ms_, mset = _shape(text, mi, mdl)
+        same_plan = all(fi.get(k) == mi.get(k) for k in ("context", "tags", "stress", "pauses", "ending", "tempo", "intensity", "pitch_variation"))
+        verdict = ("<b style='color:#0a7a3c'>SAME instruction text and SAME plan for both voices</b>" if fs == ms_ and same_plan else
+                   "<b style='color:#a3372d'>DIFFERENT instruction or plan between the voices</b>")
+        sdiff = "identical settings" if fset == mset else f"settings differ (voice calibration): female {json.dumps(fset)} / male {json.dumps(mset)}"
+        out = f'<div class="r"><b>{_html.escape(text)}</b><br><small>{_html.escape(CONTEXTS[fi["context"]]["label"])} · {_html.escape(str(fi.get("emotion")))}</small><br>{verdict} · {_html.escape(sdiff)}'
+        for name, inter, sh, st in (("female", fi, fs, fset), ("male", mi, ms_, mset)):
+            out += f'<code>{name.upper()} · {_html.escape(VOICES[inter["voice"]]["name"])} · {_html.escape(mdl)}\n{_html.escape(sh)}\nsettings: {_html.escape(json.dumps(st))}</code>'
+            if audio:
+                try:
+                    data, ms, cached, _s, _st, _vid, credits = _speak(text, inter, model=mdl)
+                    out += f'{_player(data)}<small>{name}: {ms} ms{" (cached)" if cached else f" · {credits:.0f} credits"}</small>'
+                except Exception as e:
+                    out += f"<em>{name} speech failed: {_html.escape(str(e)[:200])}</em>"
+        return out + "</div>"
+
     def one(text):
+        if both:
+            return pair(text)
         t0 = time.time()
         try:
             interp, tokens = _interpret(text, c, vc)
@@ -1500,7 +1597,7 @@ def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "
     with ThreadPoolExecutor(max_workers=4) as ex:
         rows = list(ex.map(one, lines))
     form = (f'<form method="get"><input type="hidden" name="secret" value="{_html.escape(secret)}"><textarea name="sentences" rows="6" style="width:100%" placeholder="one sentence per line">'
-            f'{_html.escape(chr(10).join(lines))}</textarea><p>voice <select name="voice"><option>female</option><option{" selected" if vc == "male" else ""}>male</option></select> '
+            f'{_html.escape(chr(10).join(lines))}</textarea><p>voice <select name="voice"><option>female</option><option{" selected" if vc == "male" and not both else ""}>male</option><option{" selected" if both else ""}>both</option></select> '
             f'context <input name="ctx" value="{_html.escape(ctx)}" size="12"> model <input name="model" value="{_html.escape(mdl)}" size="18"> '
             f'<input type="hidden" name="audio" value="0"><label><input type="checkbox" name="audio" value="1"{" checked" if audio else ""}> audio</label> <button>Run</button></p></form>')
     return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_PAGE_CSS}<h1>SAIT test bench</h1>{form}{"".join(rows)}')
