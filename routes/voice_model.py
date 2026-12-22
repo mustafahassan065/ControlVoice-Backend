@@ -10,6 +10,9 @@ elevenlabs key permissions: Text to Speech (required) + Voices: read (optional; 
 voices:     voice_approved.json (optional) = {"approved": ["heather_f", "george_m", ...]}  only these voices are ever used; nothing falls back to an unapproved voice
 tuning:    VM_SPEED_SCALE (multiplier on every speaking speed, default 1.0), VM_STRESS_CAPS=0 (no capitals for stress on v3), VM_TAGS=0 (no v3 emotion tag),
            VM_END_PUNCT=0 (never add a final full stop), VM_VOICE_<KEY>=<voice id> (swap one voice id without editing code, e.g. VM_VOICE_LILY_F)
+guests:     /voice-model/demo = the first free sentence without any account (1 per browser, anonymous id + IP limits); the second free sentence needs the normal site sign-up (/free).
+top-ups:    VM_TOPUP_LINK (Stripe Payment Link for the extra-characters pack), VM_TOPUP_CHARS (characters per pack, default 500), VM_TOPUP_PRICE (label shown, default $2.99), VM_TOPUP_PRICE_ID (optional Stripe price id to verify)
+            the Payment Link must redirect to  https://voicecontrol.tech/how-to-say-it?topup=1&session_id={CHECKOUT_SESSION_ID}
 streaming:  the page asks for stream=true: the server analyses the sentence, then the browser plays the recording while ElevenLabs is still generating it.
            If you use nginx add  proxy_buffering off;  for /voice-model/stream (the code also sends X-Accel-Buffering: no). VM_STREAM_SECRET (optional, signs the short-lived stream links; default CRON_SECRET)
 optional:  ELEVENLABS_MODEL (default eleven_v4; also eleven_v4_turbo, eleven_v3, eleven_multilingual_v2), VM_USD_PER_CREDIT (default 0.0003 = $0.30 per 1,000 credits, only for the cost log),
@@ -49,7 +52,9 @@ router = APIRouter(prefix="/voice-model", tags=["voice-model"])
 # ══════════════════════════════════════════════════ CONFIG ══════════════════════════════════════════════════
 CONFIG = {
     "maxChars": 250,
-    "freeSentences": 2,
+    "freeSentences": 2,                      # in total: 1 anonymous demo + 1 after sign-up (the demo counts)
+    "demoSentences": 1,                      # without any account
+    "demoPerIpDay": int(os.getenv("VM_DEMO_PER_IP_DAY", "12")),   # anonymous demos allowed per IP per day
     "dailyChars": 1000,                      # paid plans (weekly and monthly): characters of NEW audio per day (UTC)
     "rateLimit": {"count": 8, "seconds": 600},   # per IP (and per browser id): generations per window
     "freeIpUsersPerDay": 5,                  # max different accounts that may use the free sentences from one IP per day
@@ -91,7 +96,7 @@ def _c(label, delivery, intensity, tempo, pitch, tag, f, m, speed=0.90, public=T
 
 
 CONTEXTS = {
-    "business":     _c("Business meeting",      "Calm, confident, intelligent",       0.45, "medium", 0.30, "[calmly] [confidently]",      "heather_f", "brian_m",  speed=0.88),
+    "business":     _c("Business meeting",      "Confident, natural, determined",     0.55, "medium", 0.35, "[confidently] [firmly]",      "heather_f", "brian_m",  speed=0.88),
     "presentation": _c("Executive presentation", "Authoritative, charismatic, engaging", 0.60, "medium", 0.55, "[confidently] [warmly]", "heather_f",   "daniel_m", speed=0.90),
     "interview":    _c("Job interview",         "Competent, approachable, assured",   0.50, "medium", 0.45, "[warmly] [confidently]",      "heather_f", "eric_m",   speed=0.90),
     "romantic":     _c("Romantic date",         "Warm, intimate, attractive, relaxed", 0.30, "slow",   0.40, "[warmly] [softly]",      "heather_f",    "george_m", speed=0.85),
@@ -102,11 +107,14 @@ CONTEXTS = {
     "general":      _c("Natural conversation",  "Natural, confident, conversational", 0.45, "medium", 0.40, "[calmly] [warmly]",      "heather_f", "eric_m",   speed=0.90, public=False),
 }
 
+# Business-style speech uses a BRIEF pause (a comma) where intimate speech uses "..." (v4 reads "..." as a long pause). VM_PAUSE_BRIEF=ellipsis switches back.
+BRIEF_PAUSE = {"business", "presentation", "interview", "negotiation", "public", "ielts"}
+
 # Reference performances (client benchmarks). The intelligence must reproduce these principles on unfamiliar sentences.
 BENCHMARKS = [
     {"context": "romantic", "text": "I was hoping to see you again tonight.", "reference": "[warmly] [softly] I was... HOPING to see you again tonight.",
      "brief": "Soft, warm, velvety, intimate, unhurried; one subtle pause; gentle falling ending."},
-    {"context": "business", "text": "I have an idea to get us back on track.", "reference": "[calmly] [confidently] I have an IDEA... to get us back on TRACK.",
+    {"context": "business", "text": "I have an idea to get us back on track.", "reference": "[confidently] [firmly] I have an IDEA, to get us back on TRACK.",
      "brief": "Measured, composed, confident, authoritative; a deliberate pause after idea; decisive falling ending."},
 ]
 
@@ -160,7 +168,26 @@ class VmPref(models.Base):
     voice = Column(String, default="auto")
 
 
-for _t in (VmGen.__table__, VmSub.__table__, VmPref.__table__):
+class VmTopup(models.Base):
+    """Extra characters bought by a subscriber (one row per Stripe checkout session, so crediting twice is impossible)."""
+    __tablename__ = "vm_topup"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    session_id = Column(String, unique=True, index=True)
+    chars = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class VmTopupUse(models.Base):
+    """Top-up characters spent by one generation (deleted together with the generation if it fails)."""
+    __tablename__ = "vm_topup_use"
+    id = Column(Integer, primary_key=True)
+    gen_id = Column(Integer, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    chars = Column(Integer, default=0)
+
+
+for _t in (VmGen.__table__, VmSub.__table__, VmPref.__table__, VmTopup.__table__, VmTopupUse.__table__):
     _t.create(bind=engine, checkfirst=True)
 
 
@@ -201,12 +228,12 @@ _rate = {}
 _rate_lock = threading.Lock()
 
 
-def _rate_ok(key):
+def _rate_ok(key, count=None, seconds=None):
     """In-memory sliding window (per process). Protects ElevenLabs from bursts of requests."""
-    now, win = time.time(), CONFIG["rateLimit"]["seconds"]
+    now, win = time.time(), seconds or CONFIG["rateLimit"]["seconds"]
     with _rate_lock:
         hits = [t for t in _rate.get(key, []) if now - t < win]
-        if len(hits) >= CONFIG["rateLimit"]["count"]:
+        if len(hits) >= (count or CONFIG["rateLimit"]["count"]):
             _rate[key] = hits
             return False
         hits.append(now)
@@ -291,7 +318,10 @@ def _pick_examples(text, ctx):
 def _example_text(e):
     """The ElevenLabs instruction of an annotated example: tags + the performance score (CAPITALS = stress, ... = pause), arrows removed."""
     tags = e.get("tags") or CONTEXTS.get(e.get("context"), CONTEXTS["general"])["tag"]
-    perf = str(e.get("performance", "")).replace("…", "...").replace("↘", "").replace("↗", "").replace("↓", "").replace("↑", "").strip()
+    perf = str(e.get("performance", ""))
+    if e.get("context") in BRIEF_PAUSE and os.getenv("VM_PAUSE_BRIEF", "comma") != "ellipsis":
+        perf = perf.replace("…", ",")
+    perf = perf.replace("…", "...").replace("↘", "").replace("↗", "").replace("↓", "").replace("↑", "").strip()
     return f"{tags} {perf}".strip()
 
 
@@ -364,12 +394,14 @@ HOW TO DECIDE
 4. Avoid unnecessary pauses, excessive emphasis, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 to 2 pauses and 1 to 2 stressed words.
 
 HOW TO WRITE THE "text" INSTRUCTION (ElevenLabs expressive model)
-- Keep every word of the customer's sentence, in the same order. Never add, remove or change a word. Do not add commas, dashes or other punctuation.
+- Keep every word of the customer's sentence, in the same order. Never add, remove or change a word. Do not add dashes or other punctuation, and no comma except the single brief-pause comma described below.
 - Start with one to three audio tags in square brackets that carry the emotion and the delivery, e.g. [warmly] [softly]. Add a pacing tag such as [slowly] when the tempo should be slow. Tags go at the very start only.
 - Write the words that need logical stress in CAPITALS (usually one or two, three at most). Never capitalise small words.
-- Write a pause as "..." attached to the word before it (for example "was..."). Use a pause only where it helps the meaning or the feeling.
+- Write a pause attached to the word before it. Warm, intimate or dramatic delivery: "..." (for example "was..."). Business, leadership, presentation, interview, negotiation, public speaking and IELTS: a single comma instead (for example "idea,"), because it gives a brief pause and keeps the rest connected. Use a pause only where it helps the meaning or the feeling.
+- Business and authority sound natural, determined and at a moderate pace: never soft, whispery or metallic. Soft or slow tags ([softly], [slowly], [whispers]) are for intimate or romantic delivery only.
 - The sentence keeps its own final punctuation (a full stop for a statement, a question mark only for a real question).
 - Example. Customer: I was hoping to see you again tonight.  text: "[warmly] [softly] I was... HOPING to see you again tonight."
+- Example. Customer: I have an idea to get us back on track.  text: "[confidently] [firmly] I have an IDEA, to get us back on TRACK."
 
 Return ONLY valid JSON:
 {{
@@ -469,7 +501,7 @@ def _parse_text(words, ai_text):
         wcore = re.sub(r"[^A-Za-z']", "", w)
         if len(core) > 1 and core.isupper() and not wcore.isupper() and _nw(w) not in _WEAK:
             stress.append(i)
-        if (a.endswith("...") or a.endswith("…") or i in pause_marks) and i < len(words) - 1:
+        if (a.endswith("...") or a.endswith("…") or i in pause_marks or (a.endswith(",") and not w.endswith(","))) and i < len(words) - 1:
             pauses.append(i)
     return tags[:3], stress, pauses
 
@@ -491,7 +523,8 @@ def _finish(d, ctx, vc, text=""):
     if parsed:
         tags, st, ps = parsed
         d["stress"] = st[:3]
-        d["pauses"] = [{"after_word": i, "length": "medium"} for i in ps[:3]]
+        brief = "short" if key in BRIEF_PAUSE else "medium"
+        d["pauses"] = [{"after_word": i, "length": brief} for i in ps[:3]]
     else:                                                     # the AI's text did not keep the words: fall back to the separate fields if present
         tags, st, ps = [], [], []
         for x in (d.get("stress") or [])[:6]:
@@ -592,7 +625,8 @@ def _shape(text, interp, model):
         if i in pause:
             if expr:
                 if not w.rstrip().endswith((",", ".", "…", "!", "?", ";", ":")):
-                    out[-1] = out[-1] + "..."          # pause
+                    brief = pause[i] <= 0.3 and os.getenv("VM_PAUSE_BRIEF", "comma") != "ellipsis"
+                    out[-1] = out[-1] + ("," if brief else "...")          # brief pause = comma, soft or dramatic pause = "..."
             else:
                 out.append(f'<break time="{pause[i]:.1f}s" />')
     shaped = " ".join(out)
@@ -709,7 +743,7 @@ def _produce(text, ctx="auto", vc="auto", check=False):
           f"audio_cache={'hit' if cached else 'miss'} analysis_tokens={tokens} model={model}")
     return audio, {"voice": interp["voice"], "model": model, "cached": cached, "credits": credits, "tokens": tokens,
                    "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
-                   "context": CONTEXTS[interp["context"]]["label"], "plan": interp, "timing": timing}
+                   "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": timing}
 
 
 # ═════════════════════════════ STREAMING (playback starts while ElevenLabs is still generating) ═════════════════════════════
@@ -745,7 +779,7 @@ def _plan_stream(text, ctx, vc, check):
     path = _audio_path(shaped, vid, model, settings)
     info = {"voice": interp["voice"], "model": model, "cached": False, "credits": float(len(shaped)), "tokens": tokens,
             "cost": round(len(shaped) * CONFIG["usdPerCredit"] + tokens * 0.0000004, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
-            "context": CONTEXTS[interp["context"]]["label"], "plan": interp, "timing": {"analysisMs": a_ms}}
+            "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": {"analysisMs": a_ms}}
     print(f"[voice-model] timing analysis={a_ms}ms (stream) analysis_tokens={tokens} model={model}")
     if os.path.exists(path):
         with open(path, "rb") as f:
@@ -757,7 +791,7 @@ def _plan_stream(text, ctx, vc, check):
 
 def _stream_payload(req, gen_id, info, **extra):
     req = dict(req, g=gen_id)
-    return dict({"stream": "/voice-model/stream?t=" + _sign(req), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"),
+    return dict({"stream": "/voice-model/stream?t=" + _sign(req), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "contextKey": info.get("contextKey"),
                  "timing": info.get("timing")}, **extra)
 
 
@@ -782,19 +816,106 @@ def _remember_voice(db, user, vc):
 
 
 def _payload(audio, info, **extra):
-    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "timing": info.get("timing")}, **extra)
+    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "contextKey": info.get("contextKey"), "timing": info.get("timing")}, **extra)
 
 
-# ═══════════════════════════════════════ FREE (2 sentences per logged-in account) ═══════════════════════════════════════
+# ═══════════════════════════════════════ FREE: 1 anonymous demo + 1 more after sign-up ═══════════════════════════════════════
 class FreeIn(BaseModel):
     sentence: str
     context: Optional[str] = "auto"
     voice: Optional[str] = "auto"
     stream: Optional[bool] = False
+    anon: Optional[str] = ""              # the browser's anonymous id: its demo sentence counts as the first free sentence
+    fromCtx: Optional[str] = ""           # set when the user corrects the context of a sentence just heard: the correction is free
 
 
-def _free_used(db, user):
-    return {r[0] for r in db.query(VmGen.text_hash).filter(VmGen.kind == "free", VmGen.user_id == user.id).all()}
+def _anon(a):
+    a = str(a or "")
+    return a if re.fullmatch(r"[A-Za-z0-9_-]{8,64}", a) else None
+
+
+def _demo_used(db, anon):
+    if not anon:
+        return set()
+    return {r[0] for r in db.query(VmGen.text_hash).filter(VmGen.kind == "demo", VmGen.anon == anon).all()}
+
+
+def _free_used(db, user, anon=None):
+    """Distinct free sentences of this account, plus the demo sentence the same browser heard before signing up."""
+    mine = {r[0] for r in db.query(VmGen.text_hash).filter(VmGen.kind == "free", VmGen.user_id == user.id).all()}
+    return mine | _demo_used(db, _anon(anon))
+
+
+def _today():
+    return _now().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def _site_cap(db):
+    n = db.query(func.count(VmGen.id)).filter(VmGen.kind.in_(["free", "demo"]), VmGen.created_at >= _today()).scalar() or 0
+    if n >= CONFIG["freeDailyGens"]:
+        _err(503, "busy")
+
+
+def _run(b, text, ctx, vc, check):
+    """Analysis (+ streaming plan or the whole audio). Returns (stream request or None, audio or None, info)."""
+    try:
+        if b.stream:
+            return _plan_stream(text, ctx, vc, check=check)
+        audio, info = _produce(text, ctx, vc, check=check)
+        return None, audio, info
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[voice-model] generation failed: {e}")
+        _err(502, "unavailable")            # nothing is counted when generation fails
+
+
+def _gen_row(info, **kw):
+    return VmGen(chars=kw.pop("chars"), voice=info["voice"], model=info["model"], cached=info["cached"], credits=info["credits"],
+                 llm_tokens=info["tokens"], cost_usd=info["cost"], **kw)
+
+
+class DemoIn(BaseModel):
+    sentence: str
+    context: Optional[str] = "auto"
+    voice: Optional[str] = "auto"
+    stream: Optional[bool] = False
+    anon: str = ""
+    fromCtx: Optional[str] = ""
+
+
+@router.post("/demo")
+def demo(b: DemoIn, request: Request, db: Session = Depends(get_db)):
+    """The first free sentence: no account, no email, no payment. One per browser (anonymous id), limited per IP and site-wide. Only a successful
+    generation counts. The next sentence needs the normal sign-up (/free)."""
+    anon = _anon(b.anon)
+    if not anon:
+        _err(400, "bad_request")
+    text = _clean(b.sentence)
+    ctx, vc = _opts(b.context, b.voice)
+    ip = _ip(request)
+    if not _rate_ok("anon:" + anon) or not _rate_ok("ip:" + ip):
+        _err(429, "rate_limited")
+    h = _hash(f"{text}|{ctx}|{vc}")
+    used = _demo_used(db, anon)
+    prev = _opts(b.fromCtx, vc)[0]
+    if b.fromCtx and prev != ctx and _hash(f"{text}|{prev}|{vc}") in used:
+        h = _hash(f"{text}|{prev}|{vc}")                  # context correction of the demo sentence just heard: free
+    if h not in used:
+        if len(used) >= CONFIG["demoSentences"]:
+            _err(401, "login_required")
+        n = db.query(func.count(func.distinct(VmGen.anon))).filter(VmGen.kind == "demo", VmGen.ip == ip, VmGen.created_at >= _today()).scalar() or 0
+        if n >= CONFIG["demoPerIpDay"]:
+            _err(429, "ip_limit")
+    _site_cap(db)
+    req, audio, info = _run(b, text, ctx, vc, check=(h not in used))
+    row = _gen_row(info, kind="demo", user_id=None, anon=anon, ip=ip, text_hash=h, chars=len(text), counted_chars=0)
+    db.add(row)
+    db.commit()
+    left = max(0, CONFIG["demoSentences"] - len(used | {h}))
+    if req:
+        return _stream_payload(req, row.id, info, left=left, demo=True)
+    return _payload(audio, info, left=left, demo=True)
 
 
 @router.post("/free")
@@ -805,30 +926,22 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
     if not _rate_ok(f"user:{user.id}") or not _rate_ok("ip:" + ip):
         _err(429, "rate_limited")
     h = _hash(f"{text}|{ctx}|{vc}")
-    used = _free_used(db, user)
+    used = _free_used(db, user, b.anon)
+    prev = _opts(b.fromCtx, vc)[0]
+    h_prev = _hash(f"{text}|{prev}|{vc}") if b.fromCtx and prev != ctx else None
+    correction = bool(h_prev and h_prev in used)         # same sentence, another context, right after hearing it: free
+    if correction:
+        h = h_prev
     if h not in used and len(used) >= CONFIG["freeSentences"]:
         _err(402, "free_used")
-    today = _now().replace(hour=0, minute=0, second=0, microsecond=0)
     if h not in used:
         others = db.query(func.count(func.distinct(VmGen.user_id))).filter(
-            VmGen.kind == "free", VmGen.ip == ip, VmGen.created_at >= today, VmGen.user_id != user.id).scalar() or 0
+            VmGen.kind == "free", VmGen.ip == ip, VmGen.created_at >= _today(), VmGen.user_id != user.id).scalar() or 0
         if others >= CONFIG["freeIpUsersPerDay"]:
             _err(429, "ip_limit")
-    if (db.query(func.count(VmGen.id)).filter(VmGen.kind == "free", VmGen.created_at >= today).scalar() or 0) >= CONFIG["freeDailyGens"]:
-        _err(503, "busy")
-    req = None
-    try:
-        if b.stream:
-            req, audio, info = _plan_stream(text, ctx, vc, check=(h not in used))
-        else:
-            audio, info = _produce(text, ctx, vc, check=(h not in used))
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"[voice-model] free failed: {e}")
-        _err(502, "unavailable")            # nothing is counted when generation fails
-    row = VmGen(kind="free", user_id=user.id, ip=ip, text_hash=h, chars=len(text), counted_chars=0, voice=info["voice"], model=info["model"],
-                cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"])
+    _site_cap(db)
+    req, audio, info = _run(b, text, ctx, vc, check=(h not in used))
+    row = _gen_row(info, kind="free", user_id=user.id, ip=ip, text_hash=h, chars=len(text), counted_chars=0)
     db.add(row)
     db.commit()
     _remember_voice(db, user, vc)
@@ -836,6 +949,27 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
     if req:
         return _stream_payload(req, row.id, info, left=left)
     return _payload(audio, info, left=left)
+
+
+class PrepIn(BaseModel):
+    sentence: str
+    context: Optional[str] = "auto"
+    voice: Optional[str] = "auto"
+
+
+@router.post("/prepare")
+def prepare(b: PrepIn, request: Request):
+    """Quietly analyses a sentence while the visitor is still on the page (after they stop typing), so the analysis is already done when they press
+    Say It. It counts nothing and generates no audio; the result is cached. Limited per IP."""
+    text = " ".join(str(b.sentence or "").split())
+    if not text or len(text) > CONFIG["maxChars"] or not _rate_ok("prep:" + _ip(request), 24, 600):
+        return {"ok": False}
+    ctx, vc = _opts(b.context, b.voice)
+    try:
+        _interpret(text, ctx, vc)
+    except Exception:
+        return {"ok": False}
+    return {"ok": True}
 
 
 # ═════════════════════════════════════════════ STRIPE (REST) ═════════════════════════════════════════════════
@@ -910,11 +1044,24 @@ def _voice_pref(db, user):
     return row.voice if row and row.voice in ("female", "male") else "auto"
 
 
-def _free_left(db, user):
-    return max(0, CONFIG["freeSentences"] - len(_free_used(db, user)))
+def _free_left(db, user, anon=None):
+    return max(0, CONFIG["freeSentences"] - len(_free_used(db, user, anon)))
 
 
-def _me(db, user):
+def _topup_pack():
+    try:
+        return max(1, int(os.getenv("VM_TOPUP_CHARS", "500")))
+    except ValueError:
+        return 500
+
+
+def _topup_balance(db, user):
+    bought = db.query(func.coalesce(func.sum(VmTopup.chars), 0)).filter(VmTopup.user_id == user.id).scalar() or 0
+    spent = db.query(func.coalesce(func.sum(VmTopupUse.chars), 0)).filter(VmTopupUse.user_id == user.id).scalar() or 0
+    return max(0, int(bought) - int(spent))
+
+
+def _me(db, user, anon=None):
     row = _refresh(db, db.query(VmSub).filter(VmSub.user_id == user.id).first())
     act = _active(row)
     tomorrow = (_now() + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -924,12 +1071,52 @@ def _me(db, user):
         "renewsAt": int(_aware(row.period_end).timestamp() * 1000) if row and row.period_end else None,
         "cancelAtPeriodEnd": bool(row.cancel_at_period_end) if row else False,
         "usedToday": _used_today(db, user), "dailyLimit": CONFIG["dailyChars"], "resetsAt": int(tomorrow.timestamp() * 1000),
-        "maxChars": CONFIG["maxChars"], "freeLeft": _free_left(db, user), "voicePref": _voice_pref(db, user),
+        "maxChars": CONFIG["maxChars"], "freeLeft": _free_left(db, user, anon), "voicePref": _voice_pref(db, user),
+        "topupLeft": _topup_balance(db, user),
+        "topup": {"chars": _topup_pack(), "price": os.getenv("VM_TOPUP_PRICE", "$2.99"), "link": os.getenv("VM_TOPUP_LINK", "")},
     }
 
 
 @router.get("/me")
-def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
+def me(anon: str = "", user=Depends(get_current_user), db: Session = Depends(get_db)):
+    return _me(db, user, anon)
+
+
+class TopupClaimIn(BaseModel):
+    sessionId: str
+
+
+@router.post("/topup/claim")
+def topup_claim(b: TopupClaimIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """Called when Stripe sends the subscriber back after buying extra characters. Credits the characters immediately, exactly once per payment."""
+    sid = b.sessionId.strip()
+    if db.query(VmTopup).filter(VmTopup.session_id == sid).first():
+        return _me(db, user)                       # already credited
+    try:
+        cs = _stripe("GET", f"/checkout/sessions/{sid}")
+        if cs.get("status") != "complete" or cs.get("payment_status") != "paid" or cs.get("mode") != "payment":
+            _err(402, "not_paid")
+        same_user = str(cs.get("client_reference_id") or "") == str(user.id)
+        email = ((cs.get("customer_details") or {}).get("email") or cs.get("customer_email") or "").lower()
+        if not same_user and email != (user.email or "").lower():
+            _err(403, "not_yours")
+        want = os.getenv("VM_TOPUP_PRICE_ID")
+        qty = 0
+        for it in _stripe("GET", f"/checkout/sessions/{sid}/line_items").get("data", []):
+            if want and (it.get("price") or {}).get("id") != want:
+                continue
+            qty += int(it.get("quantity") or 1)
+        if qty <= 0:
+            _err(402, "not_paid")
+        db.add(VmTopup(user_id=user.id, session_id=sid, chars=qty * _topup_pack()))
+        db.commit()
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        print(f"[voice-model] topup claim: {e}")
+        if not db.query(VmTopup).filter(VmTopup.session_id == sid).first():
+            _err(502, "stripe_unavailable")
     return _me(db, user)
 
 
@@ -1010,6 +1197,7 @@ class GenIn(BaseModel):
     context: Optional[str] = "auto"
     voice: Optional[str] = "auto"
     stream: Optional[bool] = False
+    fromCtx: Optional[str] = ""
 
 
 @router.post("/generate")
@@ -1022,31 +1210,30 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
     if not _rate_ok(f"user:{user.id}"):
         _err(429, "rate_limited")
     h = _hash(f"{text}|{ctx}|{vc}")          # a different context or voice is new audio, so it counts again
-    today = _now().replace(hour=0, minute=0, second=0, microsecond=0)
-    repeat = db.query(VmGen).filter(VmGen.kind == "member", VmGen.user_id == user.id, VmGen.text_hash == h, VmGen.created_at >= today).first()
+    today = _today()
+    seen = lambda hh: db.query(VmGen).filter(VmGen.kind == "member", VmGen.user_id == user.id, VmGen.text_hash == hh, VmGen.created_at >= today).first()
+    repeat = seen(h)
+    prev = _opts(b.fromCtx, vc)[0]
+    if not repeat and b.fromCtx and prev != ctx:
+        repeat = seen(_hash(f"{text}|{prev}|{vc}"))          # correcting the context of a sentence just heard is free
     used = _used_today(db, user)
-    if not repeat and used + len(text) > CONFIG["dailyChars"]:
+    daily_left = max(0, CONFIG["dailyChars"] - used)
+    bal = _topup_balance(db, user)
+    if not repeat and len(text) > daily_left + bal:
         _err(403, "daily_limit")
-    req = None
-    try:
-        if b.stream:
-            req, audio, info = _plan_stream(text, ctx, vc, check=not repeat)
-        else:
-            audio, info = _produce(text, ctx, vc, check=not repeat)
-    except HTTPException:
-        raise
-    except Exception as e:
-        print(f"[voice-model] member failed: {e}")
-        _err(502, "unavailable")
-    counted = 0 if repeat else len(text)
-    row = VmGen(kind="member", user_id=user.id, ip=_ip(request), text_hash=h, chars=len(text), counted_chars=counted, voice=info["voice"],
-                model=info["model"], cached=info["cached"], credits=info["credits"], llm_tokens=info["tokens"], cost_usd=info["cost"])
-    db.add(row)
+    counted = 0 if repeat else min(len(text), daily_left)       # the daily allowance is spent first,
+    from_topup = 0 if repeat else len(text) - counted           # then bought characters
+    req, audio, info = _run(b, text, ctx, vc, check=not repeat)
+    grow = _gen_row(info, kind="member", user_id=user.id, ip=_ip(request), text_hash=h, chars=len(text), counted_chars=counted)
+    db.add(grow)
     db.commit()
+    if from_topup:
+        db.add(VmTopupUse(gen_id=grow.id, user_id=user.id, chars=from_topup))
+        db.commit()
     _remember_voice(db, user, vc)
-    extra = {"usedToday": used + counted, "dailyLimit": CONFIG["dailyChars"]}
+    extra = {"usedToday": used + counted, "dailyLimit": CONFIG["dailyChars"], "topupLeft": bal - from_topup}
     if req:
-        return _stream_payload(req, row.id, info, **extra)
+        return _stream_payload(req, grow.id, info, **extra)
     return _payload(audio, info, **extra)
 
 
@@ -1069,6 +1256,7 @@ def stream(t: str = "", db: Session = Depends(get_db)):
     def refund():
         try:
             if req.get("g"):
+                db.query(VmTopupUse).filter(VmTopupUse.gen_id == req["g"]).delete()
                 db.query(VmGen).filter(VmGen.id == req["g"]).delete()
                 db.commit()
         except Exception:
