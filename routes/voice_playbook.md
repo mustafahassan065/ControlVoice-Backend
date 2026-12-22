@@ -6,7 +6,7 @@ To improve the system: edit this file (and voice_examples.json). No code change 
 - Natural, connected, fluent speech comes first. The sentence is one continuous utterance: never fragmented, never padded with extra punctuation.
 - Every decision (pauses, stress, pitch movement, tempo, ending) depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone decides nothing: a short sentence can need one subtle pause, and a long one can need none.
 - A pause is justified when it enhances communication: it sets up the key idea, lets a feeling land, or marks a thought-group boundary. Intimate delivery uses subtle pauses; authoritative delivery uses deliberate ones.
-- Approved reference performances (instruction sent to ElevenLabs): "[warmly] [softly] I was... HOPING to see you again tonight." (soft, warm, intimate, unhurried, one subtle pause, gentle falling ending) and "[calmly] [confidently] I have an IDEA... to get us back on TRACK." (measured, composed, authoritative, a deliberate pause after the idea, decisive falling ending). Apply the same principles to every unfamiliar sentence.
+- Approved reference performances (instruction sent to ElevenLabs): "[warmly] [softly] I was... HOPING to see you again tonight." (soft, warm, intimate, unhurried, one subtle pause, gentle falling ending) and "[confidently] [firmly] I have an IDEA, to get us back on TRACK." (natural, determined, composed, authoritative, a deliberate pause after the idea, decisive falling ending). Apply the same principles to every unfamiliar sentence.
 - Speak a little slower than casual speech: romantic and business delivery especially must never sound rushed.
 
 ## 1. Core principles
@@ -63,6 +63,7 @@ Terms: the book speaks of pitch (melody), intensity (loudness and energy), rhyth
 ## 6. Writing the ElevenLabs instruction
 - Keep every word of the customer's sentence in the same order. Do not add or remove words. Do not add commas, dashes, brackets inside the sentence, or extra punctuation.
 - Format: audio tags first, then the sentence. Tags: one to three, natural words describing the emotion and the delivery, such as [warmly] [softly] [calmly] [confidently] [firmly] [gently] [slowly] [cheerfully] [sincerely]. Tags only at the start.
-- CAPITALS only on the logical-stress words. "..." attached to the word before a meaningful pause. The sentence keeps its own final punctuation.
+- CAPITALS only on the logical-stress words. A pause is attached to the word before it: "..." for warm, intimate or dramatic delivery (a longer pause); a single comma for business, leadership, presentation, interview, negotiation, public speaking and IELTS (a brief pause that keeps the rest connected). The sentence keeps its own final punctuation.
 - Avoid: unnecessary pauses, more than three capitalised words, a mechanical pattern (a pause in every clause), a question mark on a statement, a rising ending on a statement, stacking more than three tags.
-- Approved examples: "[warmly] [softly] I was... HOPING to see you again tonight." and "[calmly] [confidently] I have an IDEA... to get us back on TRACK."
+- Business and authority: natural, determined voice at a moderate pace, never soft, whispery or metallic; [softly] and [slowly] are for intimate or romantic delivery only.
+- Approved examples: "[warmly] [softly] I was... HOPING to see you again tonight." and "[confidently] [firmly] I have an IDEA, to get us back on TRACK." (brief pause after the idea, "to get us back on" connected, a clear fall on "track")
