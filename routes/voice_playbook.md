@@ -67,3 +67,11 @@ Terms: the book speaks of pitch (melody), intensity (loudness and energy), rhyth
 - Avoid: unnecessary pauses, more than three capitalised words, a mechanical pattern (a pause in every clause), a question mark on a statement, a rising ending on a statement, stacking more than three tags.
 - Business and authority: natural, determined voice at a moderate pace, never soft, whispery or metallic; [softly] and [slowly] are for intimate or romantic delivery only.
 - Approved examples: "[warmly] [softly] I was... HOPING to see you again tonight." and "[confidently] [firmly] I have an IDEA, to get us back on TRACK." (brief pause after the idea, "to get us back on" connected, a clear fall on "track")
+
+## 7. One plan for every voice (consistency rules)
+
+- The delivery plan (context, intention, tags, logical stress, pauses, tempo, ending) is decided once from the communicative intention. It never depends on whether a female or a male voice will speak it.
+- Emotion, stress, pauses, tempo and pitch are one decision, not separate features: the emotion chooses the tags and energy; the meaning chooses the stressed word; thought groups choose the pauses; the pitch lifts on the nuclear word and lands with the ending.
+- A statement always ends with a falling tone, in every context, including intimate ones ("tonight" lands gently down). Only a real question may rise.
+- A pause separates thought groups; it never cuts one. Never after the first word, never after a pronoun or auxiliary in a business-type context ("I | have a plan" is wrong; "I have a PLAN, to save this PROJECT." is right), never in the last two words.
+- Confident or authoritative intention: firm tags, a brief comma pause, no sighing or breath. Intimate or vulnerable intention: soft tags, "..." pause, one sigh or breath at the start is welcome; the ending still falls gently.
