@@ -19,6 +19,12 @@ optional:  ELEVENLABS_MODEL (default eleven_v4; also eleven_v4_turbo, eleven_v3,
            VM_FREE_DAILY_GENS (default 400, max free demos per day for the whole site), VM_CACHE_DIR (default ./vm_cache),
            CRON_SECRET (protects /voice-model/stats)
 
+emails:     email_service.py (Resend, same sender as the rest of the site) sends, once per event and in the background: welcome (first recording), subscription thank-you + payment summary + access link,
+            top-up confirmation, and the "free sentences used" plans email. VM_EMAILS=0 switches them off; VM_PRICE_WEEKLY / VM_PRICE_MONTHLY change the price text in the emails ($4.99 / $9.99).
+            Put email_service.py where the other modules import it from (the code tries email_service, services.email_service, routes.email_service).
+voices:     calibration per voice with VM_CAL_<VOICEKEY>_STABILITY / _STABILITY_MAX / _FALL_TAG / _NO_FINAL_CAPS (e.g. VM_CAL_HEATHER_F_STABILITY=0.5); test with /voice-model/lab?secret=..&voice=both&matrix=1
+verifying:  pitch_check.py (needs numpy + ffmpeg) measures the final tone, pauses and rate of a recording. The test bench shows its verdict next to every audio.
+
 No Tavus, no avatar, no video, no microphone, no speech recognition. Free: 2 sentences per LOGGED-IN user (counted per account, not per browser or IP).
 Paid (weekly $4.99 / monthly $9.99 via Stripe Payment Links): 1,000 characters per day, unlimited replays (replays never reach the server).
 """
@@ -81,7 +87,9 @@ VOICE_CAL = {
 }
 
 
-def _cal(voice_key, name, default=None):
+def _cal(voice_key, name, default=None, over=None):
+    if over and name in over:
+        return over[name]
     v = os.getenv(f"VM_CAL_{str(voice_key).upper()}_{name.upper()}")
     if v is not None and v != "":
         try:
@@ -411,6 +419,7 @@ HOW TO DECIDE
 2. Every delivery decision depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone never decides anything.
 3. Decide: the context, the intention, the emotional tone, the words that need logical stress, where a pause helps and how long, the pitch movement, the terminal intonation (ending), and the tempo, rhythm and energy.
 4. COORDINATE everything from the one intention: the emotion decides the tags and the energy; the meaning decides the logical stress; the stress and the thought groups decide the pauses; the tempo follows the emotion; the pitch movement lands on the nuclear word and the ending follows it. Confident or authoritative intention: firm tags, comma pause, falling ending, no sighs or breath. Intimate or vulnerable intention: soft tags, "..." pause, an audible sigh or breath tag such as [sighs] or [exhales] is allowed once at the start, and the ending still FALLS gently. A statement ALWAYS ends falling, in every context and for every voice.
+4a. INTONATION GROUPS first. Divide the sentence into meaningful intonation (thought) groups, as a speaker would phrase it. Words that are grammatically or semantically connected stay in ONE group: subject + verb, auxiliary + verb, "to" + verb, article/adjective + noun, preposition + its noun, a short verb + object. Most short sentences are a single group; a longer sentence has two or three at most. Each group has ONE nuclear word (where the pitch lands) and a nuclear tone chosen from the communicative intention: statements and confident delivery fall; intimate delivery falls gently; a real question rises; a list item or an unfinished thought may rise or fall-rise; the LAST group of a statement always falls. A pause may exist ONLY between two groups, never inside one, and only when it helps the meaning or the feeling. The groups must contain exactly the customer's words in order.
 4b. Pause rules (hard): never after the first word of the sentence, never after a pronoun, article, auxiliary or preposition in a business-type context, never in the last two words. A pause separates thought groups ("I have a PLAN, to save this PROJECT."), it never cuts one ("I... have a plan").
 5. Avoid unnecessary pauses, excessive emphasis, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 to 2 pauses and 1 to 2 stressed words.
 
@@ -434,6 +443,7 @@ Return ONLY valid JSON:
  "tempo": "slow" | "medium" | "fast",
  "pitch_variation": number 0.0-1.0 (0 = flat and controlled, 1 = very melodic),
  "pitch_movement": "where the pitch lifts and where it lands, in a few words",
+ "groups": [ {{"words": "the exact words of one intonation group", "nuclear": "its nuclear (most important) word", "tone": "fall" | "rise" | "fall-rise" | "level"}} ],
  "ending": "falling" | "rising" | "level",
  "text": the instruction written as described above
 }}"""
@@ -532,6 +542,9 @@ _NO_PAUSE_AFTER = set("""i you he she it we they me him her us them my your his 
 is are was were be been am do does did have has had will would can could should shall may might must not no""".split())
 
 
+_NO_PAUSE_BEFORE = set("of 's not than as".split())          # words that belong to the word before them
+
+
 def _sane_pauses(words, ps, key):
     """The one rule set for pauses, for every voice and every sentence. A pause is a break between thought groups, never inside one:
     - never after the FIRST word ("I | have a plan") and never within the last two words (it would lift the ending);
@@ -544,6 +557,8 @@ def _sane_pauses(words, ps, key):
         if not (1 <= i <= len(words) - 3):
             continue
         w = _nw(words[i])
+        if _nw(words[i + 1]) in _NO_PAUSE_BEFORE:
+            continue                                         # grammatically bound words are never separated
         if brief and w in _NO_PAUSE_AFTER:
             continue
         if not brief and i == 1 and _nw(words[0]) in ("i",) and w in ("a", "an", "the", "to", "of"):
@@ -551,6 +566,58 @@ def _sane_pauses(words, ps, key):
         if out and i - out[-1] < 3:
             continue
         out.append(i)
+    return out
+
+
+def _parse_groups(words, groups):
+    """The AI's intonation groups (thought groups). Accepted only if together they contain exactly the customer's words in order.
+    Returns [{start, end, nuclear (word index), tone}] or None."""
+    if not isinstance(groups, list) or not groups or len(groups) > 6:
+        return None
+    out, pos = [], 0
+    for g in groups:
+        if not isinstance(g, dict):
+            return None
+        gw = str(g.get("words") or "").split()
+        if not gw or pos + len(gw) > len(words) or any(_nw(a) != _nw(b) for a, b in zip(gw, words[pos:pos + len(gw)])):
+            return None
+        start, end = pos, pos + len(gw) - 1
+        nuc = None
+        n = _nw(str(g.get("nuclear") or "").split()[0]) if str(g.get("nuclear") or "").split() else ""
+        for i in range(start, end + 1):
+            if n and _nw(words[i]) == n:
+                nuc = i
+        tone = g.get("tone") if g.get("tone") in ("fall", "rise", "fall-rise", "level") else "fall"
+        out.append({"start": start, "end": end, "nuclear": nuc, "tone": tone})
+        pos += len(gw)
+    return out if pos == len(words) else None
+
+
+_TEMPO_WORDS = {"slow": "Relaxed and measured", "medium": "Natural and steady", "fast": "Brisk and energetic"}
+
+
+def _findings(d, words, kb_n=0):
+    """What the analysis found, in plain words, for the page's "visible intelligence" panel (real data from this sentence's plan)."""
+    ctxl = CONTEXTS.get(d.get("context"), CONTEXTS["general"])["label"]
+    tone = str(d.get("emotion") or "").strip()
+    inten = float(d.get("intensity", 0.45))
+    st = [words[i].strip(".,!?;:\"'") for i in (d.get("stress") or []) if isinstance(i, int) and 0 <= i < len(words)]
+    ending = d.get("ending")
+    if ending == "rising":
+        into = "Rising question tone"
+    elif ending == "level":
+        into = "Level, controlled ending"
+    else:
+        into = "Gentle falling melody" if inten < 0.45 else "Confident falling ending"
+    ps = [words[q["after_word"]].strip(".,!?;:\"'") for q in (d.get("pauses") or []) if 0 <= q.get("after_word", -1) < len(words)]
+    out = [{"k": "context", "label": "Context", "value": ctxl},
+           {"k": "tone", "label": "Emotional tone", "value": (tone.capitalize() if tone else "Natural") + (f" · {d['intention']}" if d.get("intention") else "")},
+           {"k": "stress", "label": "Logical stress", "value": ", ".join(st) if st else "Natural, even stress"},
+           {"k": "intonation", "label": "Intonation", "value": into},
+           {"k": "pauses", "label": "Pauses", "value": ("Short pause after “" + "”, “".join(ps) + "”") if ps else "No unnecessary pauses"},
+           {"k": "tempo", "label": "Tempo", "value": _TEMPO_WORDS.get(d.get("tempo"), "Natural and steady")}]
+    if kb_n:
+        out.append({"k": "knowledge", "label": "Voice Control knowledge", "value": f"{kb_n} annotated examples consulted"})
     return out
 
 
@@ -568,11 +635,16 @@ def _finish(d, ctx, vc, text=""):
     words = text.split(" ") if text else []
     parsed = _parse_text(words, d.get("text")) if (words and d.get("text")) else None
     d["text_ok"] = parsed is not None
+    groups = _parse_groups(words, d.get("groups")) if words else None
+    cuts = {g["end"] for g in groups[:-1]} if groups else None          # the only places where a pause may go: between intonation groups
     if parsed:
         tags, st, ps = parsed
+        if not st and groups:
+            st = [g["nuclear"] for g in groups if g["nuclear"] is not None and _nw(words[g["nuclear"]]) not in _WEAK][:2]
         d["stress"] = st[:3]
         brief = "short" if key in BRIEF_PAUSE else "medium"
-        d["pauses"] = [{"after_word": i, "length": brief} for i in _sane_pauses(words, ps, key)[:3]]
+        ok = [i for i in _sane_pauses(words, ps, key) if cuts is None or i in cuts]
+        d["pauses"] = [{"after_word": i, "length": brief} for i in ok[:3]]
     else:                                                     # the AI's text did not keep the words: fall back to the separate fields if present
         tags, st, ps = [], [], []
         for x in (d.get("stress") or [])[:6]:
@@ -591,7 +663,7 @@ def _finish(d, ctx, vc, text=""):
                 i = None
             if i is not None and i < len(words) - 1 and all(i != x["after_word"] for x in ps):
                 ps.append({"after_word": i, "length": q.get("length") if q.get("length") in ("short", "medium", "long") else "medium"})
-        keep = set(_sane_pauses(words, [x["after_word"] for x in ps], key))
+        keep = {i for i in _sane_pauses(words, [x["after_word"] for x in ps], key) if cuts is None or i in cuts}
         d["pauses"] = [x for x in ps if x["after_word"] in keep][:3]
         tags = _TAG_RE.findall(str(d.get("tag") or ""))
     d["tags"] = (tags or _TAG_RE.findall(p["tag"]))[:3]
@@ -599,6 +671,12 @@ def _finish(d, ctx, vc, text=""):
         d["ending"] = "falling"
     if d["ending"] == "rising" and not text.rstrip().endswith("?"):
         d["ending"] = "falling"                              # a rising ending only for a real question
+    if groups:
+        d["groups"] = [{"text": " ".join(words[g["start"]:g["end"] + 1]), "nuclear": words[g["nuclear"]].strip(".,!?;:\"'") if g["nuclear"] is not None else "", "tone": g["tone"]} for g in groups]
+        if d["ending"] != "rising":
+            d["groups"][-1]["tone"] = "fall"                   # a statement always lands falling
+    else:
+        d["groups"] = []
     d["performance"] = _perf(words, d)
     d["pitch_movement"] = str(d.get("pitch_movement") or "")[:120]
     d.pop("text", None)
@@ -629,7 +707,7 @@ def _plan_core(text, ctx):
     if not key:
         return _finish(_fallback(ctx, vc), ctx, vc, text), 0
     try:
-        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 300, "response_format": {"type": "json_object"},
+        body = {"model": CONFIG["interpreter"], "temperature": 0.3, "max_tokens": 420, "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": _static_prompt()}, {"role": "user", "content": _dynamic_prompt(text, ctx, vc)}]}
         r = _client().post("https://api.openai.com/v1/chat/completions", headers={"Authorization": f"Bearer {key}"}, json=body, timeout=25)
         if r.status_code >= 300:
@@ -638,6 +716,10 @@ def _plan_core(text, ctx):
         j = r.json()
         raw = json.loads(j["choices"][0]["message"]["content"])
         d = _finish(raw, ctx, vc, text)
+        try:
+            d["kb_n"] = len(_pick_examples(text, ctx))
+        except Exception:
+            d["kb_n"] = 0
         if not d.get("text_ok"):
             print(f"[voice-model] the AI's instruction did not keep the customer's words, used the separate fields: {str(raw.get('text'))[:160]!r}")
         tokens = int((j.get("usage") or {}).get("total_tokens", 0))
@@ -688,9 +770,10 @@ def _shape(text, interp, model):
             else:
                 out.append(f'<break time="{pause[i]:.1f}s" />')
     vk = interp.get("voice")
-    if expr and _cal(vk, "no_final_caps", False) and out:
+    ov = interp.get("_cal")
+    if expr and _cal(vk, "no_final_caps", False, ov) and out:
         out[-1] = words[-1]
-    ftag = str(_cal(vk, "fall_tag", "") or "").strip() if (expr and interp.get("ending") in ("falling", "level") and not text.rstrip().endswith("?")) else ""
+    ftag = str(_cal(vk, "fall_tag", "", ov) or "").strip() if (expr and interp.get("ending") in ("falling", "level") and not text.rstrip().endswith("?")) else ""
     if ftag and re.fullmatch(r"\[[^\[\]]{2,28}\]", ftag) and len(out) >= 5:
         out.insert(len(out) - 2, ftag)                     # optional landing cue before the last two words (off unless set for this voice)
     shaped = " ".join(out)
@@ -705,7 +788,8 @@ def _shape(text, interp, model):
         mix = (inten + pitch) / 2
         stability = 0.0 if mix > 0.66 else 0.5            # expressive models accept 0.0 (creative) / 0.5 (natural) / 1.0 (robust); 1.0 hides the tags
         vk = interp.get("voice")
-        fixed, cap = _cal(vk, "stability"), _cal(vk, "stability_max")
+        ov = interp.get("_cal")
+        fixed, cap = _cal(vk, "stability", None, ov), _cal(vk, "stability_max", None, ov)
         if fixed is not None:
             stability = fixed
         elif cap is not None:
@@ -813,7 +897,8 @@ def _produce(text, ctx="auto", vc="auto", check=False):
           f"audio_cache={'hit' if cached else 'miss'} analysis_tokens={tokens} model={model}")
     return audio, {"voice": interp["voice"], "model": model, "cached": cached, "credits": credits, "tokens": tokens,
                    "cost": round(cost, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
-                   "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": timing}
+                   "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": timing,
+                   "findings": _findings(interp, text.split(" "), interp.get("kb_n", 0))}
 
 
 # ═════════════════════════════ STREAMING (playback starts while ElevenLabs is still generating) ═════════════════════════════
@@ -849,7 +934,8 @@ def _plan_stream(text, ctx, vc, check):
     path = _audio_path(shaped, vid, model, settings)
     info = {"voice": interp["voice"], "model": model, "cached": False, "credits": float(len(shaped)), "tokens": tokens,
             "cost": round(len(shaped) * CONFIG["usdPerCredit"] + tokens * 0.0000004, 6), "emotion": interp.get("emotion"), "intention": interp.get("intention"),
-            "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": {"analysisMs": a_ms}}
+            "context": CONTEXTS[interp["context"]]["label"], "contextKey": interp["context"], "plan": interp, "timing": {"analysisMs": a_ms},
+            "findings": _findings(interp, text.split(" "), interp.get("kb_n", 0))}
     print(f"[voice-model] timing analysis={a_ms}ms (stream) analysis_tokens={tokens} model={model}")
     if os.path.exists(path):
         with open(path, "rb") as f:
@@ -862,13 +948,13 @@ def _plan_stream(text, ctx, vc, check):
 def _stream_payload(req, gen_id, info, **extra):
     req = dict(req, g=gen_id)
     return dict({"stream": "/voice-model/stream?t=" + _sign(req), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "contextKey": info.get("contextKey"),
-                 "timing": info.get("timing")}, **extra)
+                 "timing": info.get("timing"), "findings": info.get("findings")}, **extra)
 
 
 def _opts(context, voice):
     c = str(context or "auto").lower()
     v = str(voice or "auto").lower()
-    return (c if (c in CONTEXTS and CONTEXTS[c]["public"]) else "auto"), (v if v in ("female", "male") else "auto")
+    return (c if (c in CONTEXTS and CONTEXTS[c]["public"]) else "auto"), (v if v in ("female", "male") else "female")      # no voice chosen = the default female coach voice; a missing voice never blocks audio
 
 
 def _remember_voice(db, user, vc):
@@ -885,8 +971,72 @@ def _remember_voice(db, user, vc):
         print(f"[voice-model] pref: {e}")
 
 
+# ═══════════════════════════════════════ EMAILS (Resend, through email_service.py; background, once per event) ═══════════════════════════════════════
+def _email_module():
+    for name in ("email_service", "services.email_service", "routes.email_service"):
+        try:
+            return __import__(name, fromlist=["x"])
+        except ImportError:
+            continue
+    return None
+
+
+_PRICES = {"weekly": ("Weekly", "VM_PRICE_WEEKLY", "$4.99 / week"), "monthly": ("Monthly", "VM_PRICE_MONTHLY", "$9.99 / month")}
+
+
+def _mail(kind, user_id, **kw):
+    """Sends one Say It email in a background thread. Never blocks a request, never raises. The EmailLog table (email_service) is the 'already sent' record,
+    so every event produces at most one email. VM_EMAILS=0 switches all of them off."""
+    if os.getenv("VM_EMAILS", "1") == "0":
+        return
+
+    def work():
+        try:
+            es = _email_module()
+            if es is None:
+                print("[voice-model] email_service not found: email skipped")
+                return
+            with Session(engine) as db2:
+                u = db2.query(models.User).filter(models.User.id == user_id).first()
+                if not u or not u.email:
+                    return
+                etype = {"welcome": "sait_welcome", "free_used": "sait_free_used", "sub": f"sait_sub_{kw.get('key', '')}"[:40], "topup": f"sait_topup_{kw.get('key', '')}"[:40]}[kind]
+                if es.sait_already_sent(db2, u.id, etype):
+                    return
+                if kind == "welcome":
+                    es.send_sait_welcome_email(u, db2, kw.get("sentence", ""))
+                elif kind == "free_used":
+                    es.send_sait_free_used_email(u, db2)
+                elif kind == "sub":
+                    es.send_sait_subscription_email(u, db2, kw["key"], kw["plan"], kw["price"], kw.get("renews", ""))
+                elif kind == "topup":
+                    es.send_sait_topup_email(u, db2, kw["key"], kw["chars"], kw.get("price", ""))
+        except Exception as e:
+            print(f"[voice-model] email {kind}: {e}")
+
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _mail_sub(user, row):
+    try:
+        label, env, default = _PRICES.get(row.plan, (str(row.plan or "Subscription").title(), "", "$0 / period"))
+        amount, per = default.split(" / ")
+        price = f"{os.getenv(env, amount) if env else amount} / {per}"
+        renews = _aware(row.period_end).strftime("%B %d, %Y").replace(" 0", " ") if row.period_end else ""
+        _mail("sub", user.id, key=str(row.sub_id or row.id)[-12:], plan=label, price=price, renews=renews)
+    except Exception as e:
+        print(f"[voice-model] email sub: {e}")
+
+
+def _first_gen(db, user):
+    try:
+        return (db.query(func.count(VmGen.id)).filter(VmGen.user_id == user.id).scalar() or 0) <= 1
+    except Exception:
+        return False
+
+
 def _payload(audio, info, **extra):
-    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "contextKey": info.get("contextKey"), "timing": info.get("timing")}, **extra)
+    return dict({"audio": base64.b64encode(audio).decode(), "mime": "audio/mpeg", "emotion": info.get("emotion"), "context": info.get("context"), "contextKey": info.get("contextKey"), "timing": info.get("timing"), "findings": info.get("findings")}, **extra)
 
 
 # ═══════════════════════════════════════ FREE: 1 anonymous demo + 1 more after sign-up ═══════════════════════════════════════
@@ -966,11 +1116,11 @@ def demo(b: DemoIn, request: Request, db: Session = Depends(get_db)):
     ip = _ip(request)
     if not _rate_ok("anon:" + anon) or not _rate_ok("ip:" + ip):
         _err(429, "rate_limited")
-    h = _hash(f"{text}|{ctx}|{vc}")
+    h = _hash(f"{text}|{ctx}")
     used = _demo_used(db, anon)
     prev = _opts(b.fromCtx, vc)[0]
-    if b.fromCtx and prev != ctx and _hash(f"{text}|{prev}|{vc}") in used:
-        h = _hash(f"{text}|{prev}|{vc}")                  # context correction of the demo sentence just heard: free
+    if b.fromCtx and prev != ctx and _hash(f"{text}|{prev}") in used:
+        h = _hash(f"{text}|{prev}")                  # context correction of the demo sentence just heard: free
     if h not in used:
         if len(used) >= CONFIG["demoSentences"]:
             _err(401, "login_required")
@@ -995,10 +1145,10 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
     ip = _ip(request)
     if not _rate_ok(f"user:{user.id}") or not _rate_ok("ip:" + ip):
         _err(429, "rate_limited")
-    h = _hash(f"{text}|{ctx}|{vc}")
+    h = _hash(f"{text}|{ctx}")
     used = _free_used(db, user, b.anon)
     prev = _opts(b.fromCtx, vc)[0]
-    h_prev = _hash(f"{text}|{prev}|{vc}") if b.fromCtx and prev != ctx else None
+    h_prev = _hash(f"{text}|{prev}") if b.fromCtx and prev != ctx else None
     correction = bool(h_prev and h_prev in used)         # same sentence, another context, right after hearing it: free
     if correction:
         h = h_prev
@@ -1016,6 +1166,10 @@ def free(b: FreeIn, request: Request, user=Depends(get_current_user), db: Sessio
     db.commit()
     _remember_voice(db, user, vc)
     left = max(0, CONFIG["freeSentences"] - len(used | {h}))
+    if _first_gen(db, user):
+        _mail("welcome", user.id, sentence=text)                     # first recording: welcome email
+    if left == 0 and h not in used:
+        _mail("free_used", user.id)                                   # both free sentences used: plans email
     if req:
         return _stream_payload(req, row.id, info, left=left)
     return _payload(audio, info, left=left)
@@ -1180,6 +1334,7 @@ def topup_claim(b: TopupClaimIn, user=Depends(get_current_user), db: Session = D
             _err(402, "not_paid")
         db.add(VmTopup(user_id=user.id, session_id=sid, chars=qty * _topup_pack()))
         db.commit()
+        _mail("topup", user.id, key=sid[-12:], chars=qty * _topup_pack(), price=os.getenv("VM_TOPUP_PRICE", "") if qty == 1 else "")
     except HTTPException:
         raise
     except Exception as e:
@@ -1207,7 +1362,7 @@ def claim(b: ClaimIn, user=Depends(get_current_user), db: Session = Depends(get_
             _err(403, "not_yours")
         sub = cs["subscription"]
         s = _stripe("GET", f"/subscriptions/{sub if isinstance(sub, str) else sub['id']}")
-        _save_sub(db, user, s)
+        _mail_sub(user, _save_sub(db, user, s))
     except HTTPException:
         raise
     except Exception as e:
@@ -1228,7 +1383,7 @@ def sync(user=Depends(get_current_user), db: Session = Depends(get_db)):
                     best = s if not best or s.get("created", 0) > best.get("created", 0) else best
         if not best:
             _err(404, "no_subscription")
-        _save_sub(db, user, best)
+        _mail_sub(user, _save_sub(db, user, best))
     except HTTPException:
         raise
     except Exception as e:
@@ -1279,13 +1434,13 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
         _err(402, "no_subscription")
     if not _rate_ok(f"user:{user.id}"):
         _err(429, "rate_limited")
-    h = _hash(f"{text}|{ctx}|{vc}")          # a different context or voice is new audio, so it counts again
+    h = _hash(f"{text}|{ctx}")          # a different context is new audio, so it counts again; switching the voice for the same sentence is free
     today = _today()
     seen = lambda hh: db.query(VmGen).filter(VmGen.kind == "member", VmGen.user_id == user.id, VmGen.text_hash == hh, VmGen.created_at >= today).first()
     repeat = seen(h)
     prev = _opts(b.fromCtx, vc)[0]
     if not repeat and b.fromCtx and prev != ctx:
-        repeat = seen(_hash(f"{text}|{prev}|{vc}"))          # correcting the context of a sentence just heard is free
+        repeat = seen(_hash(f"{text}|{prev}"))          # correcting the context of a sentence just heard is free
     used = _used_today(db, user)
     daily_left = max(0, CONFIG["dailyChars"] - used)
     bal = _topup_balance(db, user)
@@ -1297,6 +1452,8 @@ def generate(b: GenIn, request: Request, user=Depends(get_current_user), db: Ses
     grow = _gen_row(info, kind="member", user_id=user.id, ip=_ip(request), text_hash=h, chars=len(text), counted_chars=counted)
     db.add(grow)
     db.commit()
+    if _first_gen(db, user):
+        _mail("welcome", user.id, sentence=text)
     if from_topup:
         db.add(VmTopupUse(gen_id=grow.id, user_id=user.id, chars=from_topup))
         db.commit()
@@ -1532,8 +1689,48 @@ Do you want to grab a coffee later?
 I just wanted to hear your voice."""
 
 
+def _vhtml(data, text):
+    """Pitch verification of a generated recording (pitch_check.py): final tone, pauses, rate."""
+    try:
+        import pitch_check
+        r = pitch_check.analyze(data, text)
+        colour = {"FALLING": "#0a7a3c", "RISING": "#a3372d"}.get(r["final_tone"], "#8a6d00")
+        return f'<small style="display:block"><b style="color:{colour}">final tone {r["final_tone"]} ({r["final_change_st"]:+.1f} st)</b> · {_html.escape(pitch_check.summary(r).split("| ", 1)[1])}</small>'
+    except Exception as e:
+        return f'<small style="display:block"><em>pitch check unavailable: {_html.escape(str(e)[:120])}</em></small>'
+
+
+_MATRIX = [("current settings", None, {}), ("stability 0.0 (creative)", None, {"stability": 0.0}), ("stability 0.5 (natural)", None, {"stability": 0.5}),
+           ("falling cue [calmly]", None, {"fall_tag": "[calmly]"}), ("no capitals on the last word", None, {"no_final_caps": True}),
+           ("model eleven_v3", "eleven_v3", {}), ("model eleven_multilingual_v2", "eleven_multilingual_v2", {})]
+
+
+def _matrix_block(text, c, vcs, default_model):
+    """One sentence x voices x settings variants: the same plan, the exact instruction, the settings, the audio and the pitch verdict."""
+    rows = []
+    for vc in vcs:
+        try:
+            interp, _t = _interpret(text, c, vc)
+        except Exception as e:
+            rows.append(f"<em>analysis failed: {_html.escape(str(e)[:160])}</em>")
+            continue
+        for label, mdl, cal in _MATRIX:
+            m = mdl or default_model
+            if mdl and mdl == default_model:
+                continue
+            it = dict(interp, _cal=cal)
+            shaped, settings = _shape(text, it, m)
+            try:
+                data, cached, credits = _tts(shaped, _voice_id(it["voice"]), m, settings)
+                aud = _player(data) + _vhtml(data, text) + f'<small>{"cached" if cached else f"{credits:.0f} credits"}</small>'
+            except Exception as e:
+                aud = f"<em>speech failed: {_html.escape(str(e)[:160])}</em>"
+            rows.append(f'<div class="r"><b>{vc.upper()} · {_html.escape(VOICES[it["voice"]]["name"])} · {_html.escape(label)}</b><code>{_html.escape(shaped)}\nmodel {_html.escape(m)} · settings {_html.escape(json.dumps(settings))}</code>{aud}</div>')
+    return f'<h2>{_html.escape(text)}</h2>' + "".join(rows)
+
+
 @router.get("/lab", response_class=HTMLResponse)
-def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "female", model: str = "", audio: int = 1):
+def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "female", model: str = "", audio: int = 1, matrix: int = 0, verify: int = 1):
     """/voice-model/lab?secret=<CRON_SECRET>   The test bench. For every sentence (one per line, up to 40) it shows the AI analysis, the EXACT instruction
     that is sent to ElevenLabs, the settings, the time of each stage, and the audio. &audio=0 shows the analysis and the instruction only (no ElevenLabs cost).
     &voice=male|female   &ctx=auto|romantic|business|...   &model=eleven_v4 (default: the model in .env)."""
@@ -1564,7 +1761,7 @@ def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "
             if audio:
                 try:
                     data, ms, cached, _s, _st, _vid, credits = _speak(text, inter, model=mdl)
-                    out += f'{_player(data)}<small>{name}: {ms} ms{" (cached)" if cached else f" · {credits:.0f} credits"}</small>'
+                    out += f'{_player(data)}{_vhtml(data, text) if verify else ""}<small>{name}: {ms} ms{" (cached)" if cached else f" · {credits:.0f} credits"}</small>'
                 except Exception as e:
                     out += f"<em>{name} speech failed: {_html.escape(str(e)[:200])}</em>"
         return out + "</div>"
@@ -1589,15 +1786,19 @@ def lab(secret: str = "", sentences: str = "", ctx: str = "auto", voice: str = "
         if audio:
             try:
                 data, ms, cached, _s, _st, _vid, credits = _speak(text, interp, model=mdl)
-                play = f'{_player(data)}<small>speech generation {ms} ms{" (cached)" if cached else f" · {credits:.0f} credits"}</small>'
+                play = f'{_player(data)}{_vhtml(data, text) if verify else ""}<small>speech generation {ms} ms{" (cached)" if cached else f" · {credits:.0f} credits"}</small>'
             except Exception as e:
                 play = f"<em>speech failed: {_html.escape(str(e)[:200])}</em>"
         return f'<div class="r">{head}{body}{play}</div>'
 
-    with ThreadPoolExecutor(max_workers=4) as ex:
-        rows = list(ex.map(one, lines))
+    if matrix:
+        vcs = ["female", "male"] if both else [vc]
+        rows = [_matrix_block(x, c, vcs, mdl) for x in lines[:3]]          # cost control: at most 3 sentences per matrix run
+    else:
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            rows = list(ex.map(one, lines))
     form = (f'<form method="get"><input type="hidden" name="secret" value="{_html.escape(secret)}"><textarea name="sentences" rows="6" style="width:100%" placeholder="one sentence per line">'
             f'{_html.escape(chr(10).join(lines))}</textarea><p>voice <select name="voice"><option>female</option><option{" selected" if vc == "male" and not both else ""}>male</option><option{" selected" if both else ""}>both</option></select> '
             f'context <input name="ctx" value="{_html.escape(ctx)}" size="12"> model <input name="model" value="{_html.escape(mdl)}" size="18"> '
-            f'<input type="hidden" name="audio" value="0"><label><input type="checkbox" name="audio" value="1"{" checked" if audio else ""}> audio</label> <button>Run</button></p></form>')
+            f'<input type="hidden" name="audio" value="0"><label><input type="checkbox" name="audio" value="1"{" checked" if audio else ""}> audio</label> <label><input type="checkbox" name="matrix" value="1"{" checked" if matrix else ""}> matrix (variants, max 3 sentences, costs credits)</label> <button>Run</button></p></form>')
     return HTMLResponse(f'<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{_PAGE_CSS}<h1>SAIT test bench</h1>{form}{"".join(rows)}')
