@@ -17,8 +17,9 @@ def _welcome(user, db, source=""):
     """Registered from the Say It AI page (source=sayit) -> the Say It welcome email. Everyone else -> the Voice Control AI welcome email (unchanged)."""
     try:
         if source == "sayit":
-            from email_service import send_sait_welcome_email
-            send_sait_welcome_email(user, db)
+            import email_service as _es
+            ok = _es.send_sait_welcome_email(user, db)
+            print(f"[say-it] welcome email to user {user.id}: {'sent' if ok else 'FAILED: ' + str(getattr(_es, 'SAIT_LAST_ERROR', ''))}")
         else:
             from email_service import send_welcome_email
             send_welcome_email(user, db)
