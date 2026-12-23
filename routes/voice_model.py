@@ -984,6 +984,52 @@ def _email_module():
 _PRICES = {"weekly": ("Weekly", "VM_PRICE_WEEKLY", "$4.99 / week"), "monthly": ("Monthly", "VM_PRICE_MONTHLY", "$9.99 / month")}
 
 
+def _send_kind(es, u, db2, kind, kw):
+    if kind == "welcome":
+        return es.send_sait_welcome_email(u, db2, kw.get("sentence", ""))
+    if kind == "free_used":
+        return es.send_sait_free_used_email(u, db2)
+    if kind == "sub":
+        return es.send_sait_subscription_email(u, db2, kw["key"], kw["plan"], kw["price"], kw.get("renews", ""))
+    if kind == "topup":
+        return es.send_sait_topup_email(u, db2, kw["key"], kw["chars"], kw.get("price", ""))
+    return False
+
+
+@router.get("/emails")
+def emails_check(secret: str = "", send: str = "", to: str = "", db: Session = Depends(get_db)):
+    """Email diagnostics (protected by CRON_SECRET).  /voice-model/emails?secret=..   shows whether the email module and Resend are configured and the last Say It emails.
+       /voice-model/emails?secret=..&send=welcome|free_used|sub|topup&to=<email of an existing user>   sends that email NOW (ignores 'already sent') and reports the exact error if it fails."""
+    _need_secret(secret)
+    es = _email_module()
+    info = {"email_service_found": bool(es), "module": getattr(es, "__name__", None), "resend_key_set": bool(os.getenv("RESEND_API_KEY")),
+            "from": getattr(es, "SAIT_FROM", None), "frontend_url": os.getenv("FRONTEND_URL"), "emails_enabled": os.getenv("VM_EMAILS", "1") != "0"}
+    try:
+        rows = db.query(models.EmailLog).filter(models.EmailLog.email_type.like("sait_%")).order_by(models.EmailLog.id.desc()).limit(15).all()
+        info["last_sait_emails"] = [{"user": r.user_id, "type": r.email_type, "status": r.status, "at": str(getattr(r, "sent_at", ""))} for r in rows]
+    except Exception as e:
+        info["last_sait_emails"] = f"cannot read EmailLog: {e}"
+    if send:
+        if not es:
+            info["result"] = "email_service.py not found: put it next to the other backend modules"
+            return info
+        u = db.query(models.User).filter(models.User.email == to.strip()).first()
+        if not u:
+            info["result"] = f"no user with email {to!r}"
+            return info
+        kw = {"sentence": "I was hoping to see you again tonight.", "key": f"test{int(time.time())}", "plan": "Monthly", "price": "$9.99 / month", "renews": "next month", "chars": 500}
+        ok = _send_kind(es, u, db, send, kw)
+        info["result"] = "sent" if ok else f"FAILED: {getattr(es, 'SAIT_LAST_ERROR', '') or 'unknown'}"
+    return info
+
+
+@router.post("/welcome")
+def welcome_after_signup(user=Depends(get_current_user)):
+    """Called by the Say It sign-up page right after an account is created: sends the Say It welcome email (once per person; repeats are skipped)."""
+    _mail("welcome", user.id)
+    return {"ok": True}
+
+
 def _mail(kind, user_id, **kw):
     """Sends one Say It email in a background thread. Never blocks a request, never raises. The EmailLog table (email_service) is the 'already sent' record,
     so every event produces at most one email. VM_EMAILS=0 switches all of them off."""
@@ -1003,14 +1049,8 @@ def _mail(kind, user_id, **kw):
                 etype = {"welcome": "sait_welcome", "free_used": "sait_free_used", "sub": f"sait_sub_{kw.get('key', '')}"[:40], "topup": f"sait_topup_{kw.get('key', '')}"[:40]}[kind]
                 if es.sait_already_sent(db2, u.id, etype):
                     return
-                if kind == "welcome":
-                    es.send_sait_welcome_email(u, db2, kw.get("sentence", ""))
-                elif kind == "free_used":
-                    es.send_sait_free_used_email(u, db2)
-                elif kind == "sub":
-                    es.send_sait_subscription_email(u, db2, kw["key"], kw["plan"], kw["price"], kw.get("renews", ""))
-                elif kind == "topup":
-                    es.send_sait_topup_email(u, db2, kw["key"], kw["chars"], kw.get("price", ""))
+                ok = _send_kind(es, u, db2, kind, kw)
+                print(f"[voice-model] email {kind} -> user {u.id}: {'sent' if ok else 'FAILED ' + str(getattr(es, 'SAIT_LAST_ERROR', ''))}")
         except Exception as e:
             print(f"[voice-model] email {kind}: {e}")
 
