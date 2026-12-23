@@ -1003,10 +1003,13 @@ def emails_check(secret: str = "", send: str = "", to: str = "", db: Session = D
     _need_secret(secret)
     es = _email_module()
     info = {"email_service_found": bool(es), "module": getattr(es, "__name__", None), "resend_key_set": bool(os.getenv("RESEND_API_KEY")),
-            "from": getattr(es, "SAIT_FROM", None), "frontend_url": os.getenv("FRONTEND_URL"), "emails_enabled": os.getenv("VM_EMAILS", "1") != "0"}
+            "from": getattr(es, "SAIT_FROM", None), "frontend_url": os.getenv("FRONTEND_URL"), "emails_enabled": os.getenv("VM_EMAILS", "1") != "0",
+            "has_say_it_email_functions": bool(es and hasattr(es, "send_sait_welcome_email")), "email_service_file": getattr(es, "__file__", None)}
     try:
         rows = db.query(models.EmailLog).filter(models.EmailLog.email_type.like("sait_%")).order_by(models.EmailLog.id.desc()).limit(15).all()
         info["last_sait_emails"] = [{"user": r.user_id, "type": r.email_type, "status": r.status, "at": str(getattr(r, "sent_at", ""))} for r in rows]
+        rows2 = db.query(models.EmailLog).order_by(models.EmailLog.id.desc()).limit(10).all()
+        info["last_10_emails_of_any_kind"] = [{"user": r.user_id, "type": r.email_type, "status": r.status, "at": str(getattr(r, "sent_at", ""))} for r in rows2]
     except Exception as e:
         info["last_sait_emails"] = f"cannot read EmailLog: {e}"
     if send:
