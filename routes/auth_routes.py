@@ -13,10 +13,23 @@ GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET")
 FRONTEND_URL = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
 BACKEND_URL = os.getenv("BACKEND_URL", "https://api.voicecontrol.tech")
 
+def _welcome(user, db, source=""):
+    """Registered from the Say It AI page (source=sayit) -> the Say It welcome email. Everyone else -> the Voice Control AI welcome email (unchanged)."""
+    try:
+        if source == "sayit":
+            from email_service import send_sait_welcome_email
+            send_sait_welcome_email(user, db)
+        else:
+            from email_service import send_welcome_email
+            send_welcome_email(user, db)
+    except Exception as e:
+        print(f"Welcome email error: {e}")
+
+
 # ─── Normal Register ───────────────────────────────────────────────────────────
 
 @router.post("/register", response_model=schemas.Token)
-def register(user_data: schemas.UserCreate, db: Session = Depends(get_db)):
+def register(user_data: schemas.UserCreate, source: str = "", db: Session = Depends(get_db)):
     existing = db.query(models.User).filter(models.User.email == user_data.email).first()
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -32,11 +45,7 @@ def register(user_data: schemas.UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(user)
 
-    try:
-        from email_service import send_welcome_email
-        send_welcome_email(user, db)
-    except Exception as e:
-        print(f"Welcome email error: {e}")
+    _welcome(user, db, source)
 
     token = auth.create_access_token({"sub": str(user.id)})
     return {
@@ -67,7 +76,7 @@ def login(user_data: schemas.UserLogin, db: Session = Depends(get_db)):
 # ─── Google OAuth ──────────────────────────────────────────────────────────────
 
 @router.get("/google")
-def google_login():
+def google_login(source: str = ""):
     """Redirect user to Google OAuth consent screen"""
     redirect_uri = f"{BACKEND_URL}/auth/google/callback"
     google_auth_url = (
@@ -77,14 +86,17 @@ def google_login():
         "&response_type=code"
         "&scope=openid%20email%20profile"
         "&access_type=offline"
+        f"&state={'sayit' if source == 'sayit' else ''}"
     )
     return RedirectResponse(url=google_auth_url)
 
 
 @router.get("/google/callback")
-async def google_callback(code: str, db: Session = Depends(get_db)):
+async def google_callback(code: str, state: str = "", db: Session = Depends(get_db)):
     """Handle Google OAuth callback — exchange code for token, create/login user"""
     redirect_uri = f"{BACKEND_URL}/auth/google/callback"
+    sayit = state == "sayit"
+    login_page = "sayit-auth" if sayit else "login"
 
     # 1. Exchange code for tokens
     async with httpx.AsyncClient() as client:
@@ -102,7 +114,7 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
     access_token_google = token_data.get("access_token")
 
     if not access_token_google:
-        return RedirectResponse(url=f"{FRONTEND_URL}/login?error=google_failed")
+        return RedirectResponse(url=f"{FRONTEND_URL}/{login_page}?error=google_failed")
 
     # 2. Get user info from Google
     async with httpx.AsyncClient() as client:
@@ -118,7 +130,7 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
     avatar_url = user_info.get("picture", "")
 
     if not email or not google_id:
-        return RedirectResponse(url=f"{FRONTEND_URL}/login?error=google_no_email")
+        return RedirectResponse(url=f"{FRONTEND_URL}/{login_page}?error=google_no_email")
 
     # 3. Find or create user
     user = db.query(models.User).filter(models.User.google_id == google_id).first()
@@ -143,11 +155,7 @@ async def google_callback(code: str, db: Session = Depends(get_db)):
             db.add(user)
             db.flush()
 
-            try:
-                from email_service import send_welcome_email
-                send_welcome_email(user, db)
-            except Exception as e:
-                print(f"Welcome email error: {e}")
+            _welcome(user, db, "sayit" if sayit else "")
 
     db.commit()
     db.refresh(user)
