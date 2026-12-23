@@ -1629,3 +1629,156 @@ def send_academy_certificate_email(user: models.User, number: str, db: Session) 
     </div>
     {_rina_button(_app_link(frontend_url, "/academy#learn"), "Download my certificate &rarr;")}"""
     return _rina_send(user, db, "academy_certificate", subject, _rina_shell(frontend_url, inner))
+
+# ════════════════════════════════════════════════════════════
+# SAY IT AI ("How should I say this?") — transactional emails
+# Sent from voice_model.py in the background, once per event (EmailLog is the "already sent" record).
+#   sait_welcome     first recording (first sentence heard)
+#   sait_sub_<id>    subscription confirmed (thank-you + receipt summary + access link)
+#   sait_topup_<id>  extra characters added
+#   sait_free_used   both free sentences used (plans)
+# ════════════════════════════════════════════════════════════
+import html as _h
+
+SAIT_FROM = f"Say It AI <{os.getenv('FROM_EMAIL', 'info@voicecontrol.tech')}>"
+SAIT_PATH = "/how-to-say-it"
+
+
+def sait_already_sent(db: Session, user_id: int, email_type: str) -> bool:
+    try:
+        return db.query(models.EmailLog).filter(models.EmailLog.user_id == user_id, models.EmailLog.email_type == email_type,
+                                                models.EmailLog.status == "sent").first() is not None
+    except Exception:
+        return False
+
+
+def _sait_shell(frontend_url: str, inner: str) -> str:
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"></head>
+<body style="margin:0;padding:0;background:{_BG};font-family:{_SERIF};">
+  <div style="max-width:560px;margin:0 auto;padding:0 24px 40px;">
+    <div style="padding:36px 0 0;">
+      <p style="font-family:{_SERIF};font-size:30px;font-weight:700;color:#08391f;margin:0;line-height:1.1;">Say It AI</p>
+      <p style="font-family:{_SERIF};font-size:15px;font-style:italic;color:{_GOLD};margin:4px 0 0;">Every voice matters.</p>
+    </div>
+{inner}
+    <div style="border-top:1px solid {_LINE};margin-top:12px;padding:22px 0 0;text-align:center;">
+      <p style="font-size:12px;color:{_FAINT};margin:0;font-family:{_SANS};">
+        Say It AI &middot; One sentence. One button.<br>
+        <a href="{_app_link(frontend_url, '/settings')}" style="color:{_FAINT};text-decoration:none;">Email settings</a>
+        &nbsp;&middot;&nbsp;
+        <a href="{_app_link(frontend_url, '/settings?unsubscribe=1')}" style="color:{_FAINT};text-decoration:none;">Unsubscribe</a>
+      </p>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def _sait_button(href: str, label: str) -> str:
+    return (f'<a href="{href}" style="display:block;background:#08391f;color:#FFFFFF;padding:17px 32px;border-radius:999px;font-size:17px;'
+            f'font-weight:600;text-decoration:none;text-align:center;font-family:{_SERIF};margin:0 0 16px;">{label}</a>')
+
+
+def _sait_hello(user: models.User) -> str:
+    return (f'<div style="padding:28px 0 8px;"><p style="font-size:24px;color:{_INK};line-height:1.4;margin:0 0 12px;">'
+            f'Hi {_h.escape(_get_first_name(user.name))},</p></div>')
+
+
+def _sait_send(user: models.User, db: Session, email_type: str, subject: str, html: str) -> bool:
+    try:
+        response = resend.Emails.send({"from": SAIT_FROM, "to": user.email, "subject": subject, "html": html})
+        db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject, status="sent", resend_id=response.get("id", "")))
+        db.commit()
+        return True
+    except Exception as e:
+        try:
+            db.rollback()
+            db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject, status="failed"))
+            db.commit()
+        except Exception:
+            pass
+        print(f"Say It email error ({email_type}): {e}")
+        return False
+
+
+def send_sait_welcome_email(user: models.User, db: Session, sentence: str = "") -> bool:
+    """Welcome, sent when the customer hears their first sentence."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = "Welcome to Say It AI"
+    echo = ""
+    if sentence:
+        echo = (f'<p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 8px;font-family:{_SANS};">Your first sentence</p>'
+                f'<p style="font-family:{_SERIF};font-size:22px;font-style:italic;color:{_INK};line-height:1.5;margin:0 0 28px;">&ldquo;{_h.escape(sentence[:250])}&rdquo;</p>')
+    inner = f"""{_sait_hello(user)}
+    <h1 style="font-family:{_SERIF};font-size:34px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Welcome. You just heard how it should sound.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">Say It AI shows you how to say a sentence before you say it: the pauses, the stress and the melody that make your words land.</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 28px;"></div>
+    {echo}
+    <p style="font-family:{_SERIF};font-size:20px;font-weight:700;color:{_INK};margin:0 0 6px;">How it works</p>
+    <p style="font-size:15px;color:{_MUTED};line-height:1.9;margin:0 0 28px;">
+      1. Type or paste any sentence<br>
+      2. Press Say It<br>
+      3. Hear it with the right intention, then say it the same way
+    </p>
+    <p style="font-size:15px;color:{_MUTED};line-height:1.7;margin:0 0 28px;">You have 2 free sentences. Replaying a sentence is always free, and you can switch the voice at any time.</p>
+    {_sait_button(_app_link(frontend_url, SAIT_PATH), "Open Say It &rarr;")}"""
+    return _sait_send(user, db, "sait_welcome", subject, _sait_shell(frontend_url, inner))
+
+
+def send_sait_subscription_email(user: models.User, db: Session, key: str, plan_label: str, price: str, renews_text: str = "") -> bool:
+    """Thank-you + confirmation + receipt summary after a successful subscription. `key` makes it once per payment."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = "Thank you. Your Say It AI subscription is active"
+    today = datetime.utcnow().strftime("%B %d, %Y").replace(" 0", " ")
+    rows = [("Plan", plan_label), ("Amount", price), ("Date", today)]
+    if renews_text:
+        rows.append(("Renews", renews_text))
+    rows.append(("Included", "1,000 characters per day · unlimited replays"))
+    table = "".join(
+        f'<tr><td style="padding:10px 0;border-bottom:1px solid {_LINE};font-size:14px;color:{_MUTED};font-family:{_SANS};">{_h.escape(k)}</td>'
+        f'<td align="right" style="padding:10px 0;border-bottom:1px solid {_LINE};font-size:14px;font-weight:600;color:{_INK};font-family:{_SANS};">{_h.escape(v)}</td></tr>'
+        for k, v in rows)
+    inner = f"""{_sait_hello(user)}
+    <h1 style="font-family:{_SERIF};font-size:34px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Thank you.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">Your subscription is confirmed. You can use Say It AI right now.</p>
+    <div style="height:1px;background:{_LINE};margin:0 0 24px;"></div>
+    <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_FAINT};font-weight:600;margin:0 0 6px;font-family:{_SANS};">Payment summary</p>
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:0 0 24px;">{table}</table>
+    <p style="font-size:14px;color:{_MUTED};line-height:1.7;margin:0 0 28px;">A payment receipt is also sent by our payment provider, Stripe. You can change or cancel your plan any time in <b>My Account</b> on the Say It page.</p>
+    {_sait_button(_app_link(frontend_url, SAIT_PATH), "Open Say It &rarr;")}"""
+    return _sait_send(user, db, f"sait_sub_{key}"[:40], subject, _sait_shell(frontend_url, inner))
+
+
+def send_sait_topup_email(user: models.User, db: Session, key: str, chars: int, price: str) -> bool:
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = f"{chars:,} extra characters added to your Say It AI account"
+    inner = f"""{_sait_hello(user)}
+    <h1 style="font-family:{_SERIF};font-size:32px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Your extra characters are ready.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">We added <b>{chars:,}</b> characters{(' (' + _h.escape(price) + ')') if price else ''} to your account. They are used after your daily allowance and do not expire at midnight.</p>
+    {_sait_button(_app_link(frontend_url, SAIT_PATH), "Back to Say It &rarr;")}"""
+    return _sait_send(user, db, f"sait_topup_{key}"[:40], subject, _sait_shell(frontend_url, inner))
+
+
+def send_sait_free_used_email(user: models.User, db: Session) -> bool:
+    """After both free sentences: the plans, and a pointer to the Rina programme."""
+    frontend_url = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+    subject = "You've heard your two free sentences"
+    inner = f"""{_sait_hello(user)}
+    <h1 style="font-family:{_SERIF};font-size:32px;font-weight:700;color:{_INK};margin:0 0 10px;line-height:1.15;">Keep going. Your voice is getting stronger.</h1>
+    <p style="font-size:16px;color:{_MUTED};margin:0 0 24px;">You have used your 2 free sentences. Replays of those sentences stay free. To hear new sentences, choose a plan:</p>
+    <div style="background:#FFFFFF;border:1px solid {_LINE};border-radius:12px;padding:18px 22px;margin:0 0 24px;">
+      <p style="font-size:15px;color:{_INK};line-height:1.9;margin:0;">
+        <b>Weekly</b> &nbsp;{_h.escape(os.getenv('VM_PRICE_WEEKLY', '$4.99'))} / week<br>
+        <b>Monthly</b> &nbsp;{_h.escape(os.getenv('VM_PRICE_MONTHLY', '$9.99'))} / month &nbsp;<span style="color:{_GOLD};font-size:12px;font-family:{_SANS};">BEST VALUE</span><br>
+        <span style="color:{_MUTED};font-size:14px;">1,000 characters per day &middot; unlimited replays &middot; cancel anytime</span>
+      </p>
+    </div>
+    {_sait_button(_app_link(frontend_url, SAIT_PATH + "#pricing"), "Choose a plan &rarr;")}
+    <div style="border-top:1px solid {_LINE};padding:22px 0 4px;margin-top:8px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{_GOLD};font-weight:600;margin:0 0 6px;font-family:{_SANS};">Go deeper with Rina</p>
+      <p style="font-size:15px;color:{_MUTED};line-height:1.7;margin:0;">Say It shows you how a sentence should sound. Rina, your personal voice coach, listens to you and helps you build that voice step by step.
+        <a href="{_app_link(frontend_url, '/rina-course')}" style="color:#08391f;">Meet Rina</a></p>
+    </div>"""
+    return _sait_send(user, db, "sait_free_used", subject, _sait_shell(frontend_url, inner))
