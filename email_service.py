@@ -1686,13 +1686,19 @@ def _sait_hello(user: models.User) -> str:
             f'Hi {_h.escape(_get_first_name(user.name))},</p></div>')
 
 
+SAIT_LAST_ERROR = ""
+
+
 def _sait_send(user: models.User, db: Session, email_type: str, subject: str, html: str) -> bool:
+    global SAIT_LAST_ERROR
+    SAIT_LAST_ERROR = ""
     try:
         response = resend.Emails.send({"from": SAIT_FROM, "to": user.email, "subject": subject, "html": html})
         db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject, status="sent", resend_id=response.get("id", "")))
         db.commit()
         return True
     except Exception as e:
+        SAIT_LAST_ERROR = f"{type(e).__name__}: {e}"
         try:
             db.rollback()
             db.add(models.EmailLog(user_id=user.id, email_type=email_type, email_subject=subject, status="failed"))
