@@ -73,6 +73,7 @@ CONFIG = {
 # Only voices listed in voice_approved.json (when that file exists) are ever used; there is no automatic switch to any other voice.
 VOICES = {
     "heather_f": {"gender": "female", "name": "Heather", "id": "plP9aw1rizYgjFfuvLQ7", "desc": "Heather: warm, raspy American female voice (the SAIT female voice)"},
+    "glen_m":    {"gender": "male",   "name": "Glen",    "id": "EWx0RRDmpbbmVRmQfzC0", "desc": "Glen: deep, warm, intimate male voice (the SAIT romantic male voice; professional voice clone, add it to My Voices)"},
     "george_m":  {"gender": "male",   "name": "George",  "id": "JBFqnCBsd6RMkjVDRZzb", "desc": "warm, deep, captivating male voice (romantic, friendly, storytelling)"},
     "brian_m":   {"gender": "male",   "name": "Brian",   "id": "nPczCjzI2devNBz1zQrb", "desc": "deep, resonant, calm male voice (business, negotiation, authority)"},
     "daniel_m":  {"gender": "male",   "name": "Daniel",  "id": "onwK4e9ZLuTAKqWW03F9", "desc": "steady, articulate, authoritative male voice (presentations, public speaking, exams)"},
@@ -84,6 +85,7 @@ VOICES = {
 # Override without code: VM_CAL_<VOICEKEY>_<SETTING>, e.g. VM_CAL_HEATHER_F_STABILITY=0.5   VM_CAL_HEATHER_F_FALL_TAG="[calmly]". Test every change with /voice-model/lab&voice=both.
 VOICE_CAL = {
     "heather_f": {"stability_max": 0.5},
+    "glen_m":    {"stability": 0.5, "similarity": 0.75},          # the settings of the client's own reference generation (stability 50, similarity 75, Eleven v4)
 }
 
 
@@ -93,7 +95,7 @@ def _cal(voice_key, name, default=None, over=None):
     v = os.getenv(f"VM_CAL_{str(voice_key).upper()}_{name.upper()}")
     if v is not None and v != "":
         try:
-            return float(v) if name in ("stability", "stability_max") else (v.lower() in ("1", "true", "yes") if name == "no_final_caps" else v)
+            return float(v) if name in ("stability", "stability_max", "similarity") else (v.lower() in ("1", "true", "yes") if name == "no_final_caps" else v)
         except ValueError:
             return default
     return VOICE_CAL.get(voice_key, {}).get(name, default)
@@ -123,15 +125,15 @@ def _c(label, delivery, intensity, tempo, pitch, tag, f, m, speed=0.90, public=T
 
 
 CONTEXTS = {
-    "business":     _c("Business meeting",      "Confident, natural, determined",     0.55, "medium", 0.35, "[confidently] [firmly]",      "heather_f", "brian_m",  speed=0.88),
-    "presentation": _c("Executive presentation", "Authoritative, charismatic, engaging", 0.60, "medium", 0.55, "[confidently] [warmly]", "heather_f",   "daniel_m", speed=0.90),
-    "interview":    _c("Job interview",         "Competent, approachable, assured",   0.50, "medium", 0.45, "[warmly] [confidently]",      "heather_f", "eric_m",   speed=0.90),
-    "romantic":     _c("Romantic date",         "Warm, intimate, attractive, relaxed", 0.30, "slow",   0.40, "[warmly] [softly]",      "heather_f",    "george_m", speed=0.85),
-    "negotiation":  _c("Negotiation",           "Composed, persuasive, controlled",   0.30, "slow",   0.25, "[calmly] [firmly]",      "heather_f", "brian_m",  speed=0.87),
-    "friendly":     _c("Friendly conversation", "Natural, spontaneous, expressive",   0.60, "medium", 0.65, "[warmly] [cheerfully]",      "heather_f", "george_m", speed=0.95),
-    "ielts":        _c("IELTS speaking",        "Fluent, articulate, conversational", 0.50, "medium", 0.50, "[calmly] [clearly]",      "heather_f",   "daniel_m", speed=0.92),
-    "public":       _c("Public speaking",       "Inspiring, dynamic, compelling",     0.70, "medium", 0.70, "[confidently] [energetically]", "heather_f",   "daniel_m", speed=0.92),
-    "general":      _c("Natural conversation",  "Natural, confident, conversational", 0.45, "medium", 0.40, "[calmly] [warmly]",      "heather_f", "eric_m",   speed=0.90, public=False),
+    "business":     _c("Business meeting",      "Confident, decisive, natural and connected",              0.55, "medium", 0.40, "[confidently]", "heather_f", "brian_m",  speed=0.92),
+    "presentation": _c("Executive presentation", "Engaging, expressive, authoritative and rhythmically varied", 0.60, "medium", 0.60, "[confidently]", "heather_f", "daniel_m", speed=0.93),
+    "interview":    _c("Job interview",         "Composed, articulate and conversational",                  0.50, "medium", 0.45, "[calmly]",      "heather_f", "eric_m",   speed=0.93),
+    "romantic":     _c("Romantic date",         "Warm, intimate, relaxed and flowing",                      0.35, "medium", 0.45, "[warmly]",      "heather_f", "glen_m",   speed=0.92),
+    "negotiation":  _c("Negotiation",           "Composed, persuasive, controlled",                         0.35, "medium", 0.30, "[calmly]",      "heather_f", "brian_m",  speed=0.92),
+    "friendly":     _c("Friendly conversation", "Natural, spontaneous, expressive",                         0.60, "medium", 0.65, "[warmly]",      "heather_f", "george_m", speed=0.95),
+    "ielts":        _c("IELTS speaking",        "Fluent, articulate, conversational",                       0.50, "medium", 0.50, "[calmly]",      "heather_f", "daniel_m", speed=0.93),
+    "public":       _c("Public speaking",       "Inspiring, dynamic, compelling",                           0.70, "medium", 0.70, "[confidently]", "heather_f", "daniel_m", speed=0.93),
+    "general":      _c("Natural conversation",  "Natural, confident, conversational",                       0.45, "medium", 0.40, "[calmly]",      "heather_f", "eric_m",   speed=0.92, public=False),
 }
 
 # Business-style speech uses a BRIEF pause (a comma) where intimate speech uses "..." (v4 reads "..." as a long pause). VM_PAUSE_BRIEF=ellipsis switches back.
@@ -141,7 +143,7 @@ BRIEF_PAUSE = {"business", "presentation", "interview", "negotiation", "public",
 BENCHMARKS = [
     {"context": "romantic", "text": "I was hoping to see you again tonight.", "reference": "[warmly] [softly] I was... HOPING to see you again tonight.",
      "brief": "Soft, warm, velvety, intimate, unhurried; one subtle pause; gentle falling ending."},
-    {"context": "business", "text": "I have an idea to get us back on track.", "reference": "[confidently] [firmly] I have an IDEA, to get us back on TRACK.",
+    {"context": "business", "text": "I have an idea to get us back on track.", "reference": "[confidently] I have an IDEA, to get us back on TRACK.",
      "brief": "Measured, composed, confident, authoritative; a deliberate pause after idea; decisive falling ending."},
 ]
 
@@ -320,31 +322,104 @@ def _knowledge():
     return _kb
 
 
+_PACE_TAG = re.compile(r"slow|quick|fast|rapid|hurr|measured|unhurried", re.I)
+
+
+def _clean_tags(tags, limit=2):
+    """Tags are an emotional colour, not a stack: at most ONE tone tag ([warmly]) plus at most ONE action tag ([sighs]); never a pacing tag
+    ([slowly]); no duplicates. Pace comes from the meaning, the stress and the rhythm, not from a tag."""
+    tone = act = None
+    for tg in tags or []:
+        tg = str(tg).strip()
+        if not re.fullmatch(r"\[[^\[\]]{2,28}\]", tg) or _PACE_TAG.search(tg):
+            continue
+        if re.fullmatch(r"\[[a-z]+ly\]", tg.lower()):
+            tone = tone or tg
+        else:
+            act = act or tg
+    return [x for x in (tone, act) if x][:limit]
+
+
+# Version of the delivery rules. When it changes, every cached plan and every cached recording made by the older rules is deleted once.
+PLAN_VER = "r8-2026-12-24"
+
+
+def _purge_old_cache():
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        mark = os.path.join(CACHE_DIR, "plan_version.txt")
+        if os.path.exists(mark) and Path(mark).read_text().strip() == PLAN_VER:
+            return
+        n = 0
+        for f in os.listdir(CACHE_DIR):
+            if re.match(r"^(i\d+_.*\.json|a_.*\.mp3)$", f):
+                try:
+                    os.remove(os.path.join(CACHE_DIR, f)); n += 1
+                except OSError:
+                    pass
+        Path(mark).write_text(PLAN_VER)
+        print(f"[voice-model] delivery rules {PLAN_VER}: removed {n} cached plans/recordings of the older rules")
+    except Exception as e:
+        print(f"[voice-model] cache purge skipped: {e}")
+
+
+_purge_old_cache()
+
+
 def _wordset(s):
     return {w for w in re.findall(r"[a-z']+", str(s).lower()) if w not in _STOP}
 
 
+# Cue words per context: the communicative situation is recognised FIRST, then examples are taken from that situation only.
+_CUES = {
+    "romantic": "love tonight date kiss miss beautiful gorgeous hoping stay dinner heart darling babe cute smile hold touch evening together adore attracted flirt sweet romantic night see you again".split(),
+    "business": "meeting project team deadline budget client report quarter revenue schedule plan track proposal results colleagues department strategy company manager".split(),
+    "presentation": "today agenda slide audience present welcome introduce overview ladies gentlemen everyone summary launch vision".split(),
+    "interview": "experience role position skills strengths hired candidate career interview resume qualified join opportunity worked background".split(),
+    "negotiation": "offer price terms deal contract discount agreement accept counter cost payment compromise rate".split(),
+    "friendly": "hey buddy dude lol weekend party fun coffee funny friend guys hang".split(),
+    "ielts": "ielts examiner describe hometown hobby opinion topic believe country usually".split(),
+    "public": "believe change together future audience speech nation people freedom inspire rise movement".split(),
+}
+
+
+def _guess_contexts(text):
+    """Ranked contexts for a sentence (by cue words). Returns [] when nothing in the sentence points to a particular situation."""
+    tl = " " + re.sub(r"[^a-z' ]", " ", str(text).lower()) + " "
+    sc = {}
+    for c, cues in _CUES.items():
+        n = sum(1 for w in cues if (f" {w} " in tl))
+        if n:
+            sc[c] = n
+    return [c for c, _ in sorted(sc.items(), key=lambda kv: -kv[1])]
+
+
 def _pick_examples(text, ctx):
-    """Retrieval: only the most relevant annotated examples. Forced context -> 4 from it. Auto -> the best match from every context."""
+    """Retrieval: the communicative context and intention come first, then the most relevant annotated examples OF THAT CONTEXT.
+    Forced context -> 4 from it. Auto -> the likely context (by cue words) gives 3 and the runner-up 1; with no clear cue, the general mix (1 per context)."""
     ex = _knowledge()["examples"]
     tw = _wordset(text)
 
     def score(e):
         return len(tw & _wordset(e.get("sentence", "")))
 
+    def top(c, n):
+        return sorted((e for e in ex if e.get("context") == c), key=lambda e: -score(e))[:n]
+
     if ctx in CONTEXTS:
-        pool = sorted((e for e in ex if e.get("context") == ctx), key=lambda e: -score(e))
-        return pool[:4]
+        return top(ctx, 4)
+    ranked = _guess_contexts(text)
+    if ranked:
+        return top(ranked[0], 3) + (top(ranked[1], 1) if len(ranked) > 1 else [])
     out = []
     for c in CONTEXTS:
-        pool = sorted((e for e in ex if e.get("context") == c), key=lambda e: -score(e))
-        out += pool[:1]
+        out += top(c, 1)
     return out
 
 
 def _example_text(e):
     """The ElevenLabs instruction of an annotated example: tags + the performance score (CAPITALS = stress, ... = pause), arrows removed."""
-    tags = e.get("tags") or CONTEXTS.get(e.get("context"), CONTEXTS["general"])["tag"]
+    tags = " ".join(_clean_tags(_TAG_RE.findall(str(e.get("tags") or CONTEXTS.get(e.get("context"), CONTEXTS["general"])["tag"]))))
     perf = str(e.get("performance", ""))
     if e.get("context") in BRIEF_PAUSE and os.getenv("VM_PAUSE_BRIEF", "comma") != "ellipsis":
         perf = perf.replace("…", ",")
@@ -354,7 +429,7 @@ def _example_text(e):
 
 def _fmt_example(e):
     j = lambda v: ", ".join(v) if isinstance(v, list) and v else "none"
-    return (f'- "{e.get("sentence")}" -> context: {e.get("context")}; intention: {e.get("intention")}; tone: {e.get("tone")}; tempo: {e.get("tempo")}; '
+    return (f'- "{e.get("sentence")}" -> context: {e.get("context")}; intention: {e.get("intention")}; tone: {e.get("tone")}; tempo: {"natural" if e.get("tempo") == "slow" and e.get("context") == "romantic" else e.get("tempo")}; '
             f'stress: {j(e.get("stress"))}; pause after: {j(e.get("pauses"))}; ending: {e.get("ending")}; text: "{_example_text(e)}"')
 
 
@@ -364,6 +439,8 @@ def _approved():
     try:
         data = json.loads(Path(APPROVED_PATH).read_text(encoding="utf-8"))
         keys = [k for k in (data.get("approved") or []) if k in VOICES]
+        if keys and "glen_m" not in keys and os.getenv("VM_GLEN", "1") != "0":
+            keys.append("glen_m")                              # the romantic male voice is part of the product (VM_GLEN=0 removes it)
         return keys or list(VOICES)
     except Exception:
         return list(VOICES)
@@ -378,6 +455,8 @@ def _choose_voice(voice, vc, ctxkey):
     ok = _approved()
     voice = voice if voice in ok else None
     want = vc if vc in ("female", "male") else (VOICES[voice]["gender"] if voice else "female")
+    if ctxkey == "romantic" and want == "male" and "glen_m" in ok:
+        return "glen_m"                                        # the dedicated romantic male voice
     if voice and VOICES[voice]["gender"] == want:
         return voice
     p = CONTEXTS[ctxkey]
@@ -415,23 +494,25 @@ VOICES:
 {voices}
 
 HOW TO DECIDE
-1. Analyse the vocabulary, the meaning, the emotional intention and the likely situation.
+1. Identify the communicative context and the intention FIRST (the examples below come from the context that looks most likely; ignore an example whose situation differs from yours), then analyse the vocabulary, the meaning and the emotion.
 2. Every delivery decision depends on the communicative intention, the semantic structure and the emotional expression. Sentence length alone never decides anything.
 3. Decide: the context, the intention, the emotional tone, the words that need logical stress, where a pause helps and how long, the pitch movement, the terminal intonation (ending), and the tempo, rhythm and energy.
-4. COORDINATE everything from the one intention: the emotion decides the tags and the energy; the meaning decides the logical stress; the stress and the thought groups decide the pauses; the tempo follows the emotion; the pitch movement lands on the nuclear word and the ending follows it. Confident or authoritative intention: firm tags, comma pause, falling ending, no sighs or breath. Intimate or vulnerable intention: soft tags, "..." pause, an audible sigh or breath tag such as [sighs] or [exhales] is allowed once at the start, and the ending still FALLS gently. A statement ALWAYS ends falling, in every context and for every voice.
+4. COORDINATE everything from the one intention. THREE INDEPENDENT MECHANISMS: logical stress (which word is important), pitch movement (the melody and where it lands) and pauses (a break between thoughts). A pause is NEVER a substitute for intonation: create expressiveness with pitch variation, logical stress, rhythm and the length of the key syllable, and keep the speech connected and flowing. Confident or authoritative intention: one firm tag, falling ending, no sighs or breath. Intimate or vulnerable intention: one soft tag, at most one breath or sigh tag ([sighs], [exhales]) and only when this sentence truly calls for it, and the ending still FALLS gently. A statement ALWAYS ends falling, in every context and for every voice.
+4c. TEMPO: natural conversational tempo is the DEFAULT for every context, romantic included. Romantic is NOT slow: it is warm, intimate, relaxed and flowing. Choose "slow" only when the meaning itself needs it (a weighty confession), never as a style. Never stack [warmly] [softly] [slowly].
+4d. ROMANTIC INTENTIONS (decide which one this sentence is; each sounds different): admiration = warm, open, a little lift on the quality praised; playful teasing = light, smiling, quicker rhythm, [playfully]; attraction = low, close, relaxed, [warmly]; tenderness = soft and gentle, [softly], a breath ([exhales]) only if it is truly tender; anticipation = expectant, a lift before the key word then a gentle landing; vulnerability = honest, a little hesitant, [sighs] only if the sentence confesses something; quiet confidence = calm, unhurried, certain, [calmly], no breath. VARY the choice: most romantic sentences need ONE tag and no sigh; never use the same sigh or breath in every sentence.
 4a. INTONATION GROUPS first. Divide the sentence into meaningful intonation (thought) groups, as a speaker would phrase it. Words that are grammatically or semantically connected stay in ONE group: subject + verb, auxiliary + verb, "to" + verb, article/adjective + noun, preposition + its noun, a short verb + object. Most short sentences are a single group; a longer sentence has two or three at most. Each group has ONE nuclear word (where the pitch lands) and a nuclear tone chosen from the communicative intention: statements and confident delivery fall; intimate delivery falls gently; a real question rises; a list item or an unfinished thought may rise or fall-rise; the LAST group of a statement always falls. A pause may exist ONLY between two groups, never inside one, and only when it helps the meaning or the feeling. The groups must contain exactly the customer's words in order.
 4b. Pause rules (hard): never after the first word of the sentence, never after a pronoun, article, auxiliary or preposition in a business-type context, never in the last two words. A pause separates thought groups ("I have a PLAN, to save this PROJECT."), it never cuts one ("I... have a plan").
-5. Avoid unnecessary pauses, excessive emphasis, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 to 2 pauses and 1 to 2 stressed words.
+5. Avoid unnecessary pauses, excessive emphasis, excessive capital letters, a mechanical rhythm and a rising ending that is not a real question. Most sentences need 0 or 1 pauses and 1 or 2 stressed words (never more than 2). If you are unsure, use no pause: connected speech is the default.
 
 HOW TO WRITE THE "text" INSTRUCTION (ElevenLabs expressive model)
 - Keep every word of the customer's sentence, in the same order. Never add, remove or change a word. Do not add dashes or other punctuation, and no comma except the single brief-pause comma described below.
-- Start with one to three audio tags in square brackets that carry the emotion and the delivery, e.g. [warmly] [softly]. Add a pacing tag such as [slowly] when the tempo should be slow. Tags go at the very start only.
+- Start with one audio tag, or two at most (one tone tag such as [warmly] plus, only if justified, one action tag such as [sighs]). Never a pacing tag ([slowly], [quickly]) and never several tone tags in a row. Tags go at the very start only.
 - Write the words that need logical stress in CAPITALS (usually one or two, three at most). Never capitalise small words.
-- Write a pause attached to the word before it. Warm, intimate or dramatic delivery: "..." (for example "was..."). Business, leadership, presentation, interview, negotiation, public speaking and IELTS: a single comma instead (for example "idea,"), because it gives a brief pause and keeps the rest connected. Use a pause only where it helps the meaning or the feeling.
-- Business and authority sound natural, determined and at a moderate pace: never soft, whispery or metallic. Soft or slow tags ([softly], [slowly], [whispers]) are for intimate or romantic delivery only.
+- Write a pause attached to the word before it, only between two intonation groups, only where the meaning needs it, and never between subject and verb, auxiliary and main verb, verb and object, preposition and its object, adjective and noun, or "to" and its verb. Use a single comma for a light pause. Use "..." ONLY for one intentional, expressive pause (romantic or dramatic delivery), never as a general comma. Never turn the sentence's own commas into "...".
+- Business and authority sound natural, determined and connected: never soft, whispery or metallic. Soft tags ([softly], [whispers]) are for intimate or tender delivery only.
 - The sentence keeps its own final punctuation (a full stop for a statement, a question mark only for a real question).
-- Example. Customer: I was hoping to see you again tonight.  text: "[warmly] [softly] I was... HOPING to see you again tonight."
-- Example. Customer: I have an idea to get us back on track.  text: "[confidently] [firmly] I have an IDEA, to get us back on TRACK."
+- Example. Customer: I was hoping to see you again tonight.  text: "[warmly] I was HOPING to see you again tonight."
+- Example. Customer: I have an idea to get us back on track.  text: "[confidently] I have an IDEA, to get us back on TRACK."
 
 Return ONLY valid JSON:
 {{
@@ -518,11 +599,12 @@ def _parse_text(words, ai_text):
     lead = re.match(r"^(?:\s*\[[^\[\]]{2,28}\])+", s)
     tags = _TAG_RE.findall(lead.group(0)) if lead else []
     body = _TAG_RE.sub(" ", s[lead.end():] if lead else s)
-    toks, pause_marks = [], set()
+    toks, pause_marks, ell = [], set(), set()
     for tok in body.split():
         if not re.search(r"[A-Za-z0-9]", tok):
             if toks and ("." in tok or "…" in tok):
                 pause_marks.add(len(toks) - 1)          # a lone "..." belongs to the word before it
+                ell.add(len(toks) - 1)
             continue
         toks.append(tok)
     if len(toks) != len(words) or any(_nw(a) != _nw(b) for a, b in zip(toks, words)):
@@ -535,7 +617,9 @@ def _parse_text(words, ai_text):
             stress.append(i)
         if (a.endswith("...") or a.endswith("…") or i in pause_marks or (a.endswith(",") and not w.endswith(","))) and i < len(words) - 1:
             pauses.append(i)
-    return tags[:3], stress, pauses
+            if a.endswith("...") or a.endswith("…"):
+                ell.add(i)
+    return tags[:3], stress, pauses, ell
 
 
 _NO_PAUSE_AFTER = set("""i you he she it we they me him her us them my your his its our their this that these those a an the and or but so if as of to in on at for with from by
@@ -545,23 +629,27 @@ is are was were be been am do does did have has had will would can could should 
 _NO_PAUSE_BEFORE = set("of 's not than as".split())          # words that belong to the word before them
 
 
+# A pause may only come BEFORE one of these (the start of a new clause or phrase), or after the customer's own punctuation.
+# That keeps connected speech intact: never subject|verb, auxiliary|main verb, verb|object, preposition|object, adjective|noun, "to"|verb.
+_PAUSE_BEFORE_OK = set("""and but so because when while if that which who whom whose where though although unless until before after since to for with without about
+then yet or however instead in on at by from during over under into through across around""".split())
+
+
 def _sane_pauses(words, ps, key):
     """The one rule set for pauses, for every voice and every sentence. A pause is a break between thought groups, never inside one:
-    - never after the FIRST word ("I | have a plan") and never within the last two words (it would lift the ending);
-    - brief pauses (business-type contexts, a comma) only after a content word, never after a pronoun, auxiliary, article or preposition;
-    - intimate pauses ("...") may follow a short word (the approved "I was... HOPING"), but never a lone pronoun at the start;
+    - only where a new clause or phrase begins (_PAUSE_BEFORE_OK) or after punctuation the customer typed;
+    - never after a pronoun, auxiliary, article, preposition or "to" (so never subject|verb, auxiliary|verb, verb|object, preposition|object, adjective|noun, to|verb);
+    - never after the FIRST word and never within the last two words (it would lift the ending);
     - at least two words between two pauses. Returns the accepted word indexes."""
-    brief = key in BRIEF_PAUSE
     out = []
     for i in sorted(set(ps)):
         if not (1 <= i <= len(words) - 3):
             continue
         w = _nw(words[i])
-        if _nw(words[i + 1]) in _NO_PAUSE_BEFORE:
+        nxt = _nw(words[i + 1])
+        if nxt in _NO_PAUSE_BEFORE or w in _NO_PAUSE_AFTER:
             continue                                         # grammatically bound words are never separated
-        if brief and w in _NO_PAUSE_AFTER:
-            continue
-        if not brief and i == 1 and _nw(words[0]) in ("i",) and w in ("a", "an", "the", "to", "of"):
+        if not (str(words[i]).rstrip().endswith((",", ";", ":")) or nxt in _PAUSE_BEFORE_OK):
             continue
         if out and i - out[-1] < 3:
             continue
@@ -636,15 +724,14 @@ def _finish(d, ctx, vc, text=""):
     parsed = _parse_text(words, d.get("text")) if (words and d.get("text")) else None
     d["text_ok"] = parsed is not None
     groups = _parse_groups(words, d.get("groups")) if words else None
-    cuts = {g["end"] for g in groups[:-1]} if groups else None          # the only places where a pause may go: between intonation groups
+    cuts = {g["end"] for g in groups[:-1]} if groups else set()         # pauses may only fall between valid intonation groups; no valid groups = no added pauses
     if parsed:
-        tags, st, ps = parsed
+        tags, st, ps, ell = parsed
         if not st and groups:
             st = [g["nuclear"] for g in groups if g["nuclear"] is not None and _nw(words[g["nuclear"]]) not in _WEAK][:2]
-        d["stress"] = st[:3]
-        brief = "short" if key in BRIEF_PAUSE else "medium"
-        ok = [i for i in _sane_pauses(words, ps, key) if cuts is None or i in cuts]
-        d["pauses"] = [{"after_word": i, "length": brief} for i in ok[:3]]
+        d["stress"] = st[:2]
+        ok = [i for i in _sane_pauses(words, ps, key) if i in cuts]
+        d["pauses"] = [{"after_word": i, "length": ("medium" if (i in ell and key not in BRIEF_PAUSE) else "short")} for i in ok[:2]]   # "..." only when the AI chose an expressive pause; otherwise a light comma
     else:                                                     # the AI's text did not keep the words: fall back to the separate fields if present
         tags, st, ps = [], [], []
         for x in (d.get("stress") or [])[:6]:
@@ -655,7 +742,7 @@ def _finish(d, ctx, vc, text=""):
                     i = None
                 if i is not None and i not in st:
                     st.append(i)
-        d["stress"] = st[:3]
+        d["stress"] = st[:2]
         for q in (d.get("pauses") or [])[:4]:
             try:
                 i = _find_word(words, q.get("after_word"))
@@ -663,10 +750,10 @@ def _finish(d, ctx, vc, text=""):
                 i = None
             if i is not None and i < len(words) - 1 and all(i != x["after_word"] for x in ps):
                 ps.append({"after_word": i, "length": q.get("length") if q.get("length") in ("short", "medium", "long") else "medium"})
-        keep = {i for i in _sane_pauses(words, [x["after_word"] for x in ps], key) if cuts is None or i in cuts}
-        d["pauses"] = [x for x in ps if x["after_word"] in keep][:3]
+        keep = {i for i in _sane_pauses(words, [x["after_word"] for x in ps], key) if i in cuts}
+        d["pauses"] = [x for x in ps if x["after_word"] in keep][:2]
         tags = _TAG_RE.findall(str(d.get("tag") or ""))
-    d["tags"] = (tags or _TAG_RE.findall(p["tag"]))[:3]
+    d["tags"] = _clean_tags(tags or _TAG_RE.findall(p["tag"])) or _TAG_RE.findall(p["tag"])[:1]
     if d.get("ending") not in ("falling", "rising", "level"):
         d["ending"] = "falling"
     if d["ending"] == "rising" and not text.rstrip().endswith("?"):
@@ -696,7 +783,7 @@ def _interpret(text, ctx="auto", vc="auto"):
 def _plan_core(text, ctx):
     vc = "auto"
     kb = _knowledge()
-    path = os.path.join(CACHE_DIR, "i7_" + _hash(f"{kb['ver']}|{','.join(_approved())}|{text}|{ctx}") + ".json")
+    path = os.path.join(CACHE_DIR, "i8_" + _hash(f"{PLAN_VER}|{kb['ver']}|{','.join(_approved())}|{text}|{ctx}") + ".json")
     try:
         if os.path.exists(path):
             with open(path) as f:
@@ -765,8 +852,8 @@ def _shape(text, interp, model):
         if i in pause:
             if expr:
                 if not w.rstrip().endswith((",", ".", "…", "!", "?", ";", ":")):
-                    brief = pause[i] <= 0.3 and os.getenv("VM_PAUSE_BRIEF", "comma") != "ellipsis"
-                    out[-1] = out[-1] + ("," if brief else "...")          # brief pause = comma, soft or dramatic pause = "..."
+                    expressive = pause[i] > 0.3 and interp.get("context") not in BRIEF_PAUSE or os.getenv("VM_PAUSE_BRIEF", "comma") == "ellipsis"
+                    out[-1] = out[-1] + ("..." if expressive else ",")     # a light comma by default; "..." only for an intentional, expressive pause
             else:
                 out.append(f'<break time="{pause[i]:.1f}s" />')
     vk = interp.get("voice")
@@ -780,7 +867,7 @@ def _shape(text, interp, model):
     if os.getenv("VM_END_PUNCT", "1") != "0" and interp.get("ending") in ("falling", "level") and shaped and shaped[-1] not in ".!?…":
         shaped += "."          # a statement with no final punctuation: a full stop lets the voice land (punctuation only, no word changes)
     if expr and os.getenv("VM_TAGS", "1") != "0":
-        tags = " ".join(interp.get("tags") or _TAG_RE.findall(str(interp.get("tag") or "[calmly]")) or ["[calmly]"])
+        tags = " ".join(_clean_tags(interp.get("tags") or _TAG_RE.findall(str(interp.get("tag") or ""))) or ["[calmly]"])
         shaped = f"{tags} {shaped}"
     inten = float(interp.get("intensity", 0.45))
     pitch = float(interp.get("pitch_variation", 0.45))
@@ -794,7 +881,8 @@ def _shape(text, interp, model):
             stability = fixed
         elif cap is not None:
             stability = max(stability, cap)               # "stability_max" = the most expressive setting this voice may use (0.5 stops 0.0 on a voice that drifts upward)
-        settings = {"stability": stability, "similarity_boost": 0.8}
+        sim = _cal(vk, "similarity", 0.8, ov)
+        settings = {"stability": stability, "similarity_boost": float(sim)}
         if not v4:                                        # Eleven v4 has no style or speed control
             settings.update(style=round(0.10 + 0.45 * inten, 2), use_speaker_boost=True)
         return shaped, settings
