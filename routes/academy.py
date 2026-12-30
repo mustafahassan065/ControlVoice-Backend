@@ -4,7 +4,9 @@ Add to main.py:
     from routes import academy
     app.include_router(academy.router)
 
-Everything configurable (session length, attempts, pass rule, gates) is in CONFIG below.
+Everything configurable (session length, attempts, pass rules) is in CONFIG below.
+All lessons are open from day one. Progress is saved automatically. The ONLY requirement for the certificate is passing
+the final assessment = knowledge quiz (GET/POST /academy/quiz) + spoken assessment with Rina (lesson 9).
 Uses the SAME Rina avatar as /live-coach (TAVUS_REPLICA_ID + TAVUS_API_KEY), but starts its own
 lesson-specific conversation. The existing live-coach code is not touched.
 
@@ -14,6 +16,7 @@ needs:   pip install reportlab
 import io
 import json
 import os
+import random
 import secrets
 import threading
 import time
@@ -43,8 +46,7 @@ CONFIG = {
     "maxAssessmentSessions": 5,
     "minSessionSeconds": 45,                      # shorter sessions never complete a lesson
     "minStudentWords": 8,                         # he must really have spoken
-    "requireSteps": True,                         # watch + practise must be ticked before Rina can start
-    "bonusAfterCore": True,                       # bonus lessons unlock after lessons 1-9
+    "quiz": {"passPercent": 80},                  # knowledge quiz pass mark (10 questions -> 8 correct)
     "assessment": {"minWords": 50, "passCriteria": 3},   # of 5 criteria (pace, phrasing, pauses, emphasis, mainPoint)
     "programName": "Voice Control AI Academy",
 }
@@ -95,7 +97,17 @@ class AcademyCertificate(models.Base):
     issued_at = Column(DateTime(timezone=True), nullable=False)
 
 
-for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertificate.__table__):
+class AcademyQuizAttempt(models.Base):
+    __tablename__ = "academy_quiz_attempts"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    score = Column(Integer, nullable=False)
+    total = Column(Integer, nullable=False)
+    passed = Column(Integer, default=0)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertificate.__table__, AcademyQuizAttempt.__table__):
     _t.create(bind=engine, checkfirst=True)
 
 
@@ -111,12 +123,12 @@ LESSONS = {
     2: dict(title="How Pitch Changes Meaning", goal="Use a falling and rising ending to express different intentions.",
             text="Confirm: \"You're coming tomorrow.\" (falling ending)   Check: \"You're coming tomorrow?\" (rising ending)",
             evaluate="whether the statement ends with a fall and the question ends with a rise; pace and loudness should stay similar, only the pitch movement at the end changes.",
-            flow="Ask him to say the statement, then the question. Describe how the two endings differed. After the correction ask him to repeat both.",
+            flow="The screen shows 'Part 1 - Confirm' and 'Part 2 - Check'. Ask him to say Part 1 (the statement), then Part 2 (the question). Describe how the two endings differed. After the correction ask him to repeat both.",
             greeting="Hi {name}. Today the words stay the same, but the meaning changes with your pitch. Say the statement first, then the question."),
     3: dict(title="Stress the Word That Matters", goal="Use stress to direct attention to the detail that answers the question.",
             text="I wanted the blue one.",
             evaluate="whether the stressed word answers the question: stress 'I' when you ask 'Who wanted it?', stress 'blue' when you ask 'Did you want the red one?'.",
-            flow="You ask the two questions in turn ('Who wanted it?' then 'Did you want the red one?'). He answers 'I wanted the blue one.' each time, moving the stress. Give feedback on each answer, then let him try once more.",
+            flow="The screen shows 'Part 1' (you ask 'Who wanted it?') and 'Part 2' (you ask 'Did you want the red one?'). Say 'Part 1' before the first question and 'Part 2' before the second. He answers 'I wanted the blue one.' each time, moving the stress. Give feedback on each answer, then let him try once more.",
             greeting="Hi {name}. Today we'll move the stress to change what the listener notices. I'll ask a question, and you answer with the sentence on your screen."),
     4: dict(title="Pace and Rhythm", goal="Keep related words together so the listener can follow your thoughts.",
             text="After the rain stopped / we went outside / and saw a rainbow over the trees.",
@@ -136,7 +148,7 @@ LESSONS = {
     7: dict(title="Sound Calm and Confident", goal="Take a beat before answering and finish your thought clearly.",
             text="Yes. I'll start with the main point, then give an example.",
             evaluate="whether he waits a brief beat after your question before answering and carries the answer at a steady pace through the final phrase.",
-            flow="Ask 'Are you ready to share your idea?' and wait. Tell him whether he took a beat before answering. After the correction ask the question again.",
+            flow="The screen shows your question and his answer. Ask 'Are you ready to share your idea?' and wait. Tell him whether he took a beat before answering. After the correction ask the question again.",
             greeting="Hi {name}. Today we're practising calm and confident answers. I'll ask you a question. Take a beat, then answer with the sentence on your screen."),
     8: dict(title="Hold Attention When You Speak", goal="Use phrasing, pitch, and stress to make your takeaway stand out.",
             text="I almost gave up on learning to swim. / Then I tried practicing for ten minutes at a time. / By the end of the summer, I could swim a full length of the pool.",
@@ -167,6 +179,7 @@ LESSONS = {
 
 BASE_RULES = """You are Rina, the voice coach of Voice Control AI Academy, a structured programme based on eight years of research in intonation and phonetics by Sevil Velsha (author of Voice Control).
 You are speaking live on video with a student who is working through ONE specific lesson. Stay on that lesson only. If he drifts, kindly bring him back to the exercise.
+IMPORTANT: the lesson exercise is displayed on the student's screen next to you for the whole session, with the stressed words and pauses marked. Always call it "the sentence on your screen" (or "Part 1" / "Part 2" when it has parts). Never ask him to read, say or repeat anything that is not on his screen. When you move to another part, say its name first.
 Keep every turn short: one to three sentences. Be warm, precise and encouraging. Speak naturally; do not read out headings or lists.
 Only describe what you actually hear: where pauses were, which words were stressed, how the ending moved. NEVER invent measurements, scores, percentages, words-per-minute, hertz or any acoustic numbers.
 Session structure: (1) greet him by first name and state today's lesson goal in one sentence; (2) ask him to say the practice text aloud; (3) give ONE specific positive observation and ONE practical correction; (4) demonstrate the corrected delivery yourself by saying the sentence; (5) ask him to repeat; (6) give brief comparative feedback (what changed since the first try); (7) close with one sentence of summary, then say exactly: "That completes today's practice." and stop. Do not start new topics after that.
@@ -205,12 +218,9 @@ def _completed_set(db, user_id):
     return {r.lesson for r in db.query(AcademyProgress).filter_by(user_id=user_id, status="completed").all()}
 
 
-def _unlocked(lesson, done):
-    if lesson in CORE:
-        return lesson == 1 or (lesson - 1) in done
-    if lesson in BONUS:
-        return all(c in done for c in CORE) if CONFIG["bonusAfterCore"] else (1 in done)
-    return False
+def _unlocked(lesson, done=None):
+    """Every lesson (core and bonus) is open from the moment the student enrols."""
+    return lesson in LESSONS
 
 
 def _difficulties(db, user, done):
@@ -415,6 +425,14 @@ def finalise_session(sid):
         if ok:
             newly = _complete(db, s.user_id, s.lesson)
             s.completed_lesson = s.lesson
+        if newly:  # issue the certificate BEFORE the result becomes visible, so the page already finds it
+            try:
+                maybe_issue_certificate(db, user)
+            except Exception as e:
+                db.rollback()
+                print(f"[academy] certificate: {e}")
+            s = db.query(AcademySession).filter_by(id=sid).first()
+            s.completed_lesson = s.lesson
         s.summary, s.status, s.finalising = json.dumps(out), "done", 0
         db.commit()
         if not out.get("empty"):
@@ -427,8 +445,6 @@ def finalise_session(sid):
             except Exception as e:
                 db.rollback()
                 print(f"[academy] memory write: {e}")
-        if newly:
-            maybe_issue_certificate(db, user)
     except Exception as e:
         print(f"[academy] finalise error: {e}")
     finally:
@@ -457,6 +473,63 @@ def _complete(db, user_id, lesson):
 
 
 # ════════════════════════════════════════════════════════════════════════════
+#  FINAL ASSESSMENT, part 1: KNOWLEDGE QUIZ  (answers stay on the server)
+# ════════════════════════════════════════════════════════════════════════════
+QUIZ = [
+    dict(id=1, lessons=[1], q="What does a short pause after a key word do for your listener?",
+         options=dict(a="It gives them time to absorb the idea and builds anticipation", b="It signals that you have lost your place in the sentence", c="It lets you finish the rest of the sentence at a faster pace", d="It makes every word in the sentence equally important"),
+         answer="a", why="A pause gives the listener time to absorb an idea and can create anticipation."),
+    dict(id=2, lessons=[1], q="In \u201cI thought I\u2019d missed my chance. Then the phone rang.\u201d where does the pause belong?",
+         options=dict(a="Before the word \u201cthought\u201d", b="Between \u201cthe\u201d and \u201cphone\u201d", c="After the word \u201cchance\u201d", d="After the word \u201crang\u201d"),
+         answer="c", why="The silence after \u201cchance\u201d makes the listener wait for what comes next."),
+    dict(id=3, lessons=[2], q="Which ending makes \u201cYou\u2019re coming tomorrow\u201d sound like you are checking the plan?",
+         options=dict(a="A falling pitch at the end", b="A flat pitch with no movement", c="A louder voice on the last word", d="A rising pitch at the end"),
+         answer="d", why="A fall confirms and a rise checks. Only the pitch at the end changes; the meaning changes with it."),
+    dict(id=4, lessons=[3], q="You are asked \u201cDid you want the red one?\u201d In \u201cI wanted the blue one,\u201d which word do you stress?",
+         options=dict(a="blue", b="I", c="wanted", d="one"),
+         answer="a", why="The stressed word answers the question. Here, \u201cblue\u201d is the new information."),
+    dict(id=5, lessons=[3], q="How can a speaker make a word stand out?",
+         options=dict(a="Only by speaking much louder", b="Through pitch, timing or energy", c="Only by speaking much faster", d="Only by repeating the word twice"),
+         answer="b", why="Stress can make a word stand out through pitch, timing, or energy."),
+    dict(id=6, lessons=[4], q="In \u201cAfter the rain stopped / we went outside / and saw a rainbow,\u201d what do you do at the slashes?",
+         options=dict(a="Stop completely for several seconds each time", b="Speed up so the groups blend into one stream", c="Leave a small beat and keep the words inside each group flowing", d="Raise your pitch on every word of the group"),
+         answer="c", why="Words inside a group flow together; the beats sit between the groups."),
+    dict(id=7, lessons=[5], q="What makes a greeting such as \u201cHey, Maya.\u201d feel warm and personal?",
+         options=dict(a="A gentle pitch lift on the name and a relaxed ending", b="An even, steady tone on every word", c="A fast pace so the greeting is over quickly", d="A long pause before saying her name"),
+         answer="a", why="A small lift can make the name stand out, and a relaxed ending keeps it warm."),
+    dict(id=8, lessons=[6], q="What does \u201centhusiasm with control\u201d mean?",
+         options=dict(a="Speaking as quickly and loudly as you can", b="Keeping your voice flat so no feeling shows", c="Lifting your pitch on every word in the sentence", d="Putting your energy on one detail and keeping the rest easy to follow"),
+         answer="d", why="Enthusiasm is controlled energy in motion: one detail carries the energy and the rest stays easy to follow."),
+    dict(id=9, lessons=[7], q="Someone asks if you are ready to share your idea. Which answer sounds calm and confident?",
+         options=dict(a="Answering instantly, before the question has ended", b="Taking a brief beat, then answering at a steady pace to the last word", c="Speaking quickly so you do not lose your nerve", d="Letting your voice trail off at the end of the answer"),
+         answer="b", why="A brief beat gives you room to decide what to say; then carry the answer through the final phrase."),
+    dict(id=10, lessons=[8], q="You want the listener to remember your takeaway. What should you do?",
+         options=dict(a="Fit the ideas into as little time as possible", b="Say every word with exactly the same weight", c="Give each idea room, then bring the key detail forward with pitch or stress", d="Avoid pauses so nothing interrupts the story"),
+         answer="c", why="Give each idea room and make the takeaway audible."),
+]
+_QUIZ = {q["id"]: q for q in QUIZ}
+
+
+def _quiz_best(db, user_id):
+    rows = db.query(AcademyQuizAttempt).filter_by(user_id=user_id).all()
+    if not rows:
+        return None
+    best = max(rows, key=lambda r: (r.score / max(1, r.total)))
+    return {"score": best.score, "total": best.total}
+
+
+def _quiz_passed(db, user_id):
+    return db.query(AcademyQuizAttempt).filter_by(user_id=user_id, passed=1).first() is not None
+
+
+def _assessment(db, user_id, done=None):
+    done = _completed_set(db, user_id) if done is None else done
+    q, sp = _quiz_passed(db, user_id), 9 in done
+    return {"quizPassed": q, "quizBest": _quiz_best(db, user_id), "quizPassPercent": CONFIG["quiz"]["passPercent"],
+            "speakingPassed": sp, "passed": q and sp}
+
+
+# ════════════════════════════════════════════════════════════════════════════
 #  CERTIFICATE
 # ════════════════════════════════════════════════════════════════════════════
 _ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -470,8 +543,9 @@ def _new_number(db):
 
 
 def maybe_issue_certificate(db, user):
-    """Issued automatically once all nine core lessons are completed (lesson 9 = passed assessment)."""
-    if not all(c in _completed_set(db, user.id) for c in CORE):
+    """Issued automatically once the FINAL ASSESSMENT is passed: knowledge quiz passed + spoken assessment (lesson 9) passed.
+    No other lesson is required."""
+    if not (9 in _completed_set(db, user.id) and _quiz_passed(db, user.id)):
         return None
     cert = db.query(AcademyCertificate).filter_by(user_id=user.id).first()
     if cert:
@@ -540,10 +614,10 @@ def build_certificate_pdf(name, number, issued_at):
     c.setStrokeColor(GREY)
     c.setLineWidth(0.7)
     c.line(W / 2 - 215, H - 244, W / 2 + 215, H - 244)
-    centered("for completing all nine core lessons of", H - 270, "Times-Italic", 13, INK)
+    centered("for passing the final assessment of", H - 270, "Times-Italic", 13, INK)
     centered(CONFIG["programName"], H - 298, "Times-Bold", 22, INK)
-    centered("Students practised pauses, pitch, stress, pace and phrasing,", H - 318, "Times-Roman", 11, GREY)
-    centered("and passed a spoken assessment in their own words.", H - 332, "Times-Roman", 11, GREY)
+    centered("Students studied pauses, pitch, stress, pace and phrasing,", H - 318, "Times-Roman", 11, GREY)
+    centered("and passed a knowledge quiz and a spoken assessment in their own words.", H - 332, "Times-Roman", 11, GREY)
 
     # curriculum
     centered("CURRICULUM AND TECHNIQUES STUDIED", H - 362, "Helvetica-Bold", 7.5, GOLD, 2)
@@ -601,7 +675,7 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         p = prog.get(lid)
         cap = CONFIG["maxAssessmentSessions"] if lid == 9 else CONFIG["maxSessionsPerLesson"]
         lessons[lid] = {"status": "completed" if lid in done else ("in_progress" if p else "not_started"),
-                        "locked": not _unlocked(lid, done), "watched": bool(p and p.watched), "practised": bool(p and p.practised),
+                        "locked": False, "watched": bool(p and p.watched), "practised": bool(p and p.practised),
                         "sessionsUsed": counts.get(lid, 0), "sessionsMax": cap, "maxSeconds": _max_seconds(lid)}
     cert = db.query(AcademyCertificate).filter_by(user_id=user.id).first()
     last = (db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.summary.isnot(None))
@@ -612,7 +686,7 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         if not j.get("empty"):
             fb = {"lesson": last.lesson, "didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", "")}
     return {"user": {"name": user.name}, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
-            "requireSteps": CONFIG["requireSteps"],
+            "requireSteps": False, "assessment": _assessment(db, user.id, done),
             "certificate": {"number": cert.number, "issuedAt": cert.issued_at.isoformat()} if cert else None, "lastFeedback": fb}
 
 
@@ -624,8 +698,10 @@ class StepIn(BaseModel):
 
 @router.post("/step")
 def step(b: StepIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
-    if b.lesson not in LESSONS or not _unlocked(b.lesson, _completed_set(db, user.id)):
-        _err(403, "locked")
+    """Progress is tracked automatically by the page: 'demo' = a demonstration was played (lesson is now in progress),
+    'watch' = both demonstrations were played, 'practise' = practised on his own."""
+    if b.lesson not in LESSONS:
+        _err(400, "bad_request")
     p = db.query(AcademyProgress).filter_by(user_id=user.id, lesson=b.lesson).first()
     if not p:
         p = AcademyProgress(user_id=user.id, lesson=b.lesson)
@@ -648,11 +724,7 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
     if b.lesson not in LESSONS:
         _err(400, "bad_request")
     done = _completed_set(db, user.id)
-    if not _unlocked(b.lesson, done):
-        _err(403, "locked")
     p = db.query(AcademyProgress).filter_by(user_id=user.id, lesson=b.lesson).first()
-    if CONFIG["requireSteps"] and not (p and p.watched and p.practised):
-        _err(400, "steps_required")
     if db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.status.in_(["active", "starting"])).first():
         _err(409, "session_active")
     used = db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.lesson == b.lesson,
@@ -675,6 +747,10 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         db.commit()
         _err(502, "avatar_unavailable")
     s.status, s.started_at, s.conversation_id, s.url = "active", _now(), cid, url
+    if not p:  # starting Rina counts as starting the lesson: it now shows "Resume"
+        p = AcademyProgress(user_id=user.id, lesson=b.lesson)
+        db.add(p)
+    p.practised = 1
     db.commit()
     t = threading.Timer(max_sec + GRACE, end_session, args=(sid,))  # hard stop even if the browser closes
     t.daemon = True
@@ -701,6 +777,42 @@ def session_status(id: str, user=Depends(get_current_user), db: Session = Depend
         _err(404, "not_found")
     cert = db.query(AcademyCertificate).filter_by(user_id=user.id).first()
     return {"status": s.status, "summary": _json(s.summary, None), "completedLesson": s.completed_lesson,
+            "assessment": _assessment(db, user.id), "certificate": {"number": cert.number} if cert else None}
+
+
+@router.get("/quiz")
+def quiz_questions(user=Depends(get_current_user)):
+    """The knowledge quiz (part 1 of the final assessment). Question and answer order change on every attempt; answers are never sent."""
+    qs = list(QUIZ)
+    random.shuffle(qs)
+    out = []
+    for q in qs:
+        opts = list(q["options"].items())
+        random.shuffle(opts)
+        out.append({"id": q["id"], "q": q["q"], "options": [{"id": k, "text": v} for k, v in opts]})
+    return {"questions": out, "passPercent": CONFIG["quiz"]["passPercent"]}
+
+
+class QuizIn(BaseModel):
+    answers: dict
+
+
+@router.post("/quiz/submit")
+def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    total = len(QUIZ)
+    score, missed = 0, []
+    for q in QUIZ:
+        if str(b.answers.get(str(q["id"]), b.answers.get(q["id"], ""))) == q["answer"]:
+            score += 1
+        else:
+            missed.append({"id": q["id"], "q": q["q"], "lessons": q["lessons"], "why": q["why"]})
+    percent = round(100 * score / total)
+    passed = percent >= CONFIG["quiz"]["passPercent"]
+    db.add(AcademyQuizAttempt(user_id=user.id, score=score, total=total, passed=1 if passed else 0))
+    db.commit()
+    cert = maybe_issue_certificate(db, user) if passed else db.query(AcademyCertificate).filter_by(user_id=user.id).first()
+    return {"score": score, "total": total, "percent": percent, "passed": passed, "passPercent": CONFIG["quiz"]["passPercent"],
+            "missed": [] if passed else missed, "assessment": _assessment(db, user.id),
             "certificate": {"number": cert.number} if cert else None}
 
 
