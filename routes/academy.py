@@ -13,7 +13,14 @@ lesson-specific conversation. The existing live-coach code is not touched.
 ENV (all already exist): TAVUS_API_KEY, TAVUS_REPLICA_ID, OPENAI_API_KEY, RESEND_API_KEY, FROM_EMAIL, FRONTEND_URL
 needs:   pip install reportlab
 """
+import base64
+import hmac
+import hashlib
 import io
+import smtplib
+import ssl
+import threading
+from email.message import EmailMessage
 import json
 import os
 import random
@@ -47,11 +54,10 @@ CONFIG = {
     "minSessionSeconds": 45,                      # shorter sessions never complete a lesson
     "minStudentWords": 8,                         # he must really have spoken
     "quiz": {"passPercent": 80},                  # knowledge quiz pass mark (10 questions -> 8 correct)
-    "assessment": {"minWords": 50, "passCriteria": 3},   # of 5 criteria (pace, phrasing, pauses, emphasis, mainPoint)
+    "assessment": {"minWords": 50, "passCriteria": 3},   # of 5 criteria (pitch, tempo, pauses, emotion, clarity)
     "programName": "Voice Control AI Academy",
 }
 CORE = list(range(1, 10))
-BONUS = [10, 11, 12]
 GRACE = 20
 
 
@@ -116,65 +122,50 @@ for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertifica
 # ════════════════════════════════════════════════════════════════════════════
 LESSONS = {
     1: dict(title="The Power of a Pause", goal="Hear where one thought ends and give the next idea room.",
-            text="I thought I'd missed my chance. Then the phone rang.",
+            text="I thought I'd missed my chance. ‖ Then the phone rang.",
             evaluate="whether he leaves a brief pause after 'chance' so the two thoughts are separate; whether the second thought follows after a beat rather than rushing on.",
             flow="Ask him to read both thoughts aloud as written. Tell him where you heard the pause (or that you did not hear one). After the correction ask him to try once more.",
-            greeting="Hi {name}. Today we're working on the power of a pause. I'll listen to where one thought ends and the next begins. Ready? Read the two sentences on your screen out loud."),
-    2: dict(title="How Pitch Changes Meaning", goal="Use a falling and rising ending to express different intentions.",
-            text="Confirm: \"You're coming tomorrow.\" (falling ending)   Check: \"You're coming tomorrow?\" (rising ending)",
-            evaluate="whether the statement ends with a fall and the question ends with a rise; pace and loudness should stay similar, only the pitch movement at the end changes.",
-            flow="The screen shows 'Part 1 - Confirm' and 'Part 2 - Check'. Ask him to say Part 1 (the statement), then Part 2 (the question). Describe how the two endings differed. After the correction ask him to repeat both.",
-            greeting="Hi {name}. Today the words stay the same, but the meaning changes with your pitch. Say the statement first, then the question."),
-    3: dict(title="Stress the Word That Matters", goal="Use stress to direct attention to the detail that answers the question.",
-            text="I wanted the blue one.",
-            evaluate="whether the stressed word answers the question: stress 'I' when you ask 'Who wanted it?', stress 'blue' when you ask 'Did you want the red one?'.",
-            flow="The screen shows 'Part 1' (you ask 'Who wanted it?') and 'Part 2' (you ask 'Did you want the red one?'). Say 'Part 1' before the first question and 'Part 2' before the second. He answers 'I wanted the blue one.' each time, moving the stress. Give feedback on each answer, then let him try once more.",
-            greeting="Hi {name}. Today we'll move the stress to change what the listener notices. I'll ask a question, and you answer with the sentence on your screen."),
+            greeting="Hi {name}. Today we're working on the power of a pause. Read the sentence on your screen aloud, and leave a short pause after 'chance'."),
+    2: dict(title="How Pitch Changes Meaning", goal="Use a falling or rising ending to change how confident you sound.",
+            text="Part 1 (uncertain, rising ending): \"I believe we have the right solution.\" Part 2 (confident, falling ending): \"I believe we have the right solution.\"",
+            evaluate="whether Part 1 ends with a rise on 'solution' (uncertainty, inviting reassurance) and Part 2 ends with a fall on 'solution' (conviction); only the pitch movement at the end should change, pace and loudness stay similar.",
+            flow="The screen shows 'Part 1' (uncertain, rising ending) and 'Part 2' (confident, falling ending), both with the sentence 'I believe we have the right solution.' Say 'Part 1' and ask him to say it sounding uncertain, then say 'Part 2' and ask him to say it sounding confident. Describe in your own words how the two endings differed. After the correction ask him to repeat both.",
+            greeting="Hi {name}. Today the words stay the same, but your authority changes with your pitch. Look at Part 1 on your screen and say the sentence sounding uncertain, then Part 2, sounding confident."),
+    3: dict(title="Stress the Word That Matters", goal="Use stress to direct attention to the detail that matters most.",
+            text="Rina asks: \"By how much did your company increase revenue?\" He answers: \"We increased revenue by THIRTY PERCENT in six months.\"",
+            evaluate="whether 'thirty percent' stands out through pitch, duration and intensity compared with the rest of the sentence, while the words around it stay lighter.",
+            flow="Set the scene in one sentence: he is presenting his company's results to investors. Ask exactly: 'By how much did your company increase revenue?' and wait. He answers with the sentence on the screen. Give feedback on sentence stress with one corrective suggestion, then ask the question once more.",
+            greeting="Hi {name}. Imagine you're presenting your company's results to investors. I'll ask you a question, and you answer with the sentence on your screen, making 'thirty percent' stand out."),
     4: dict(title="Pace and Rhythm", goal="Keep related words together so the listener can follow your thoughts.",
             text="After the rain stopped / we went outside / and saw a rainbow over the trees.",
             evaluate="whether he groups the words into three thought groups with a small beat at each slash, keeps the words inside a group flowing, and uses a comfortable pace.",
             flow="Ask him to read the sentence aloud. Tell him which words sounded connected. After the correction ask him to repeat it.",
             greeting="Hi {name}. Today we're working on pace and rhythm, and on keeping related words together. Read the sentence on your screen aloud."),
-    5: dict(title="Express Warmth and Joy", goal="Use a gentle pitch lift to make a greeting feel personal.",
-            text="Hey, Maya. I'm glad you're here.",
-            evaluate="whether there is a gentle lift on 'Maya' and a relaxed, warm ending; whether the greeting sounds personal rather than even and flat.",
-            flow="Ask him to greet Maya as if she has just walked into the room. After the correction ask him to try again.",
-            greeting="Hi {name}. Today we're making a greeting feel personal. Imagine Maya has just walked into the room. Greet her."),
+    5: dict(title="Express Genuine Joy", goal="Use a wider pitch range and a brighter tone to express genuine joy.",
+            text="I've been waiting (rise) for this moment for so long (rise) [short pause] and I can't believe (rise) it's finally happening (fall)!",
+            evaluate="pitch range and variation, word stress on 'waiting', 'so long', 'believe' and 'finally happening', rhythm and the short pause after 'long', vocal brightness and energy, and natural emotional expression. Help him sound genuinely joyful without exaggeration or theatrical delivery.",
+            flow="Ask him to imagine that something he has been dreaming about for years is finally happening, and to share his joy using the sentence on the screen. Give feedback, then invite him to try again. Never mention any names or greetings.",
+            greeting="Hi {name}. Today we're working on genuine joy. Imagine something you've been dreaming about for years is finally happening. Share your joy using the sentence on your screen."),
     6: dict(title="Show Enthusiasm with Control", goal="Focus vocal energy on one detail and keep the rest easy to follow.",
-            text="We finally finished it, and I can show you how it works.",
-            evaluate="whether there is a slight lift on 'finally' and the ending is said at a conversational pace, rather than one quick burst.",
-            flow="Ask him to tell you the good news using the sentence. Give the last few words as much time as they need. After the correction ask him to try again.",
-            greeting="Hi {name}. Today's skill is enthusiasm with control. Tell me some good news using the sentence on your screen."),
-    7: dict(title="Sound Calm and Confident", goal="Take a beat before answering and finish your thought clearly.",
-            text="Yes. I'll start with the main point, then give an example.",
-            evaluate="whether he waits a brief beat after your question before answering and carries the answer at a steady pace through the final phrase.",
-            flow="The screen shows your question and his answer. Ask 'Are you ready to share your idea?' and wait. Tell him whether he took a beat before answering. After the correction ask the question again.",
-            greeting="Hi {name}. Today we're practising calm and confident answers. I'll ask you a question. Take a beat, then answer with the sentence on your screen."),
-    8: dict(title="Hold Attention When You Speak", goal="Use phrasing, pitch, and stress to make your takeaway stand out.",
-            text="I almost gave up on learning to swim. / Then I tried practicing for ten minutes at a time. / By the end of the summer, I could swim a full length of the pool.",
-            evaluate="whether there are three separate thought groups with room between them, and whether 'full length' is emphasised as the takeaway.",
-            flow="Ask him to tell you the story as he would tell a friend. After the correction ask him to tell it again.",
-            greeting="Hi {name}. Today you'll tell me a short story and make the takeaway stand out. Tell it as you would tell a friend."),
-    9: dict(title="Speak in Your Own Words", goal="Use pace, phrasing, pauses, pitch, and stress in an unscripted answer and follow-up.",
-            text="(Unscripted: he chooses a topic and speaks for about one minute: his point, one example, and the takeaway.)",
-            evaluate="five things: (1) pace a listener can follow, (2) ideas grouped into clear phrases, (3) pauses that separate thoughts, (4) pitch or emphasis that brings out a key word, (5) a main point clear enough for someone to repeat.",
-            flow="FINAL ASSESSMENT. Do not coach during his answer. Ask him to speak for about one minute on a topic he cares about (point, example, takeaway). Listen. Ask exactly ONE follow-up question about his example. Listen to his answer. Then give exactly one strength and one next step. Do not give a score.",
-            greeting="Hi {name}. This is your final assessment. Choose a topic you care about and speak for about one minute: your point, one example, and what you want me to remember. Begin when you're ready."),
-    10: dict(title="Rehearse a Real Conversation", goal="Practice the first 20-30 seconds of a conversation you want to have.",
-             text="I understand the assignment, but I'm stuck on how to start. Could we look at one example together?",
-             evaluate="whether the opening is clear, the main point is brought out with a pause or emphasis, and the pace is steady.",
-             flow="Ask him who you should play and set the scene. He begins the conversation (he may use the sample sentence or his own). Give feedback, then let him try once more.",
-             greeting="Hi {name}. Let's rehearse a real conversation. Tell me who I should play, then begin."),
-    11: dict(title="Disagree Without Losing Your Composure", goal="Acknowledge another view and state your position at a steady pace.",
-             text="I see why you'd want to decide today. / I'd prefer to wait until tomorrow so we have time to think it through.",
-             evaluate="whether he acknowledges your view first and then states his position at a steady pace with room between the two parts.",
-             flow="Give an opinion that you want to decide today. He explains why he prefers to wait. Give feedback, then let him try once more.",
-             greeting="Hi {name}. I'll give you my opinion, and you explain calmly why you'd prefer to wait. Listen first."),
-    12: dict(title="Make a Clear Request", goal="Make the action and timing easy to hear.",
-             text="Could you send me the photos by Friday? / I'd like to include them in the slideshow.",
-             evaluate="whether the key detail ('Friday') gets gentle emphasis and there is a brief beat before the reason.",
-             flow="He makes his request. Repeat back the details you heard (what, by when). Give feedback, then let him try once more.",
-             greeting="Hi {name}. Today you'll make a clear request. I'll repeat back the details I hear. Go ahead."),
+            text="We've finally (rise) completed the project [short pause] and I can't wait (rise) to show you what we've achieved (fall)!",
+            evaluate="a lift on 'finally' and on 'wait', a short pause after 'project', and a falling ending at a conversational pace; energy focused on the key words rather than one quick burst.",
+            flow="Ask him to share the good news using the sentence on the screen. Notice the short pause before the result. Give feedback with one suggestion, then ask him to try again.",
+            greeting="Hi {name}. Today's skill is enthusiasm with control. Share some good news using the sentence on your screen."),
+    7: dict(title="Sound Calm and Confident", goal="Use a measured tempo, a deliberate pause and a firm ending to sound composed under pressure.",
+            text="\"Our decision is based on facts (fall) [pause] and we are prepared to stand by it (fall).\"",
+            evaluate="a measured tempo, a deliberate pause after 'facts', and firm falling endings on both parts; authority without raising his voice.",
+            flow="Set the scene: his decision is being challenged in an important meeting. Ask him to respond with the sentence on the screen. Describe his tempo, the pause and how each part ended. After the correction ask him to try again.",
+            greeting="Hi {name}. Imagine your decision is being challenged in an important meeting. Respond calmly using the sentence on your screen."),
+    8: dict(title="Hold Attention When You Speak", goal="Use pauses, pitch and emphasis to hold your audience's attention.",
+            text="Today (rise) [pause] we are introducing a revolutionary technology (rise) [pause] that will change the way people communicate (fall).",
+            evaluate="two strategic pauses, a rising pitch on 'today' and 'technology', a falling ending, three ideas each with room, and an unhurried pace.",
+            flow="Ask him to deliver the sentence on the screen as if launching a product on stage. Give one observation about pauses and one about pitch. After the correction ask him to try again.",
+            greeting="Hi {name}. Today we're holding attention. Imagine you're launching something important on stage, and deliver the sentence on your screen."),
+    9: dict(title="Final Speaking Assessment", goal="Bring everything together: speak in your own words for one minute and answer one follow-up question.",
+            text="(Unscripted. The question on his screen: \"If you could change one thing about the world, what would it be, and why?\" He speaks for about 60 seconds, then answers one follow-up question.)",
+            evaluate="five things: (1) intonation and pitch variation, (2) tempo and rhythm, (3) pauses and emphasis, (4) emotional expression, (5) confidence and clarity, including the ability to hold attention.",
+            flow="FINAL SPEAKING ASSESSMENT. Do not coach during his answer. Ask exactly: 'If you could change one thing about the world, what would it be, and why?' He has about 60 seconds. Listen. Ask exactly ONE follow-up question about what he said, to hear his spontaneous speaking. Listen to his answer. Then give exactly one strength and one next step. Do not give a score.",
+            greeting="Hi {name}. This is your final speaking assessment. Imagine you've been invited to speak at an international conference. You have about a minute to answer the question on your screen. Begin when you're ready."),
 }
 
 BASE_RULES = """You are Rina, the voice coach of Voice Control AI Academy, a structured programme based on eight years of research in intonation and phonetics by Sevil Velsha (author of Voice Control).
@@ -328,9 +319,9 @@ _NORMAL = ('JSON keys: "didWell": array of 1 or 2 short things he did well, "imp
            '"next": one sentence: what to practise next.')
 _FINAL = ('This was the FINAL spoken assessment (he spoke about one minute, then answered one follow-up question). JSON keys: '
           '"didWell": array with exactly 1 strength, "improve": array with exactly 1 next step, "next": one sentence on how to keep practising, '
-          '"rubric": object with boolean keys pace, phrasing, pauses, emphasis, mainPoint (true only if the transcript supports it: '
-          'pace=ideas at a followable pace, phrasing=ideas grouped clearly, pauses=thoughts separated, emphasis=a key word brought out, '
-          'mainPoint=a clear main point someone could repeat). Be fair but honest.')
+          '"rubric": object with boolean keys pitch, tempo, pauses, emotion, clarity (true only if the transcript supports it: '
+          'pitch=intonation and pitch variation, tempo=tempo and rhythm, pauses=pauses and emphasis, emotion=emotional expression, '
+          'clarity=confidence and clarity). Be fair but honest.')
 
 
 def _summarise(name, lesson, transcript):
@@ -350,7 +341,7 @@ def _summarise(name, lesson, transcript):
         arr = lambda x: [str(i) for i in x if i] if isinstance(x, list) else []
         out = {"didWell": arr(o.get("didWell"))[:2], "improve": arr(o.get("improve"))[:1], "next": str(o.get("next") or ""), "words": words}
         if is_final:
-            keys = ("pace", "phrasing", "pauses", "emphasis", "mainPoint")
+            keys = ("pitch", "tempo", "pauses", "emotion", "clarity")
             rub = {k: bool((o.get("rubric") or {}).get(k)) for k in keys}
             out["rubric"] = rub
             out["passed"] = words >= CONFIG["assessment"]["minWords"] and sum(rub.values()) >= CONFIG["assessment"]["passCriteria"]
@@ -476,36 +467,36 @@ def _complete(db, user_id, lesson):
 #  FINAL ASSESSMENT, part 1: KNOWLEDGE QUIZ  (answers stay on the server)
 # ════════════════════════════════════════════════════════════════════════════
 QUIZ = [
-    dict(id=1, lessons=[1], q="What does a short pause after a key word do for your listener?",
-         options=dict(a="It gives them time to absorb the idea and builds anticipation", b="It signals that you have lost your place in the sentence", c="It lets you finish the rest of the sentence at a faster pace", d="It makes every word in the sentence equally important"),
-         answer="a", why="A pause gives the listener time to absorb an idea and can create anticipation."),
-    dict(id=2, lessons=[1], q="In \u201cI thought I\u2019d missed my chance. Then the phone rang.\u201d where does the pause belong?",
-         options=dict(a="Before the word \u201cthought\u201d", b="Between \u201cthe\u201d and \u201cphone\u201d", c="After the word \u201cchance\u201d", d="After the word \u201crang\u201d"),
-         answer="c", why="The silence after \u201cchance\u201d makes the listener wait for what comes next."),
-    dict(id=3, lessons=[2], q="Which ending makes \u201cYou\u2019re coming tomorrow\u201d sound like you are checking the plan?",
-         options=dict(a="A falling pitch at the end", b="A flat pitch with no movement", c="A louder voice on the last word", d="A rising pitch at the end"),
-         answer="d", why="A fall confirms and a rise checks. Only the pitch at the end changes; the meaning changes with it."),
-    dict(id=4, lessons=[3], q="You are asked \u201cDid you want the red one?\u201d In \u201cI wanted the blue one,\u201d which word do you stress?",
-         options=dict(a="blue", b="I", c="wanted", d="one"),
-         answer="a", why="The stressed word answers the question. Here, \u201cblue\u201d is the new information."),
-    dict(id=5, lessons=[3], q="How can a speaker make a word stand out?",
-         options=dict(a="Only by speaking much louder", b="Through pitch, timing or energy", c="Only by speaking much faster", d="Only by repeating the word twice"),
-         answer="b", why="Stress can make a word stand out through pitch, timing, or energy."),
-    dict(id=6, lessons=[4], q="In \u201cAfter the rain stopped / we went outside / and saw a rainbow,\u201d what do you do at the slashes?",
-         options=dict(a="Stop completely for several seconds each time", b="Speed up so the groups blend into one stream", c="Leave a small beat and keep the words inside each group flowing", d="Raise your pitch on every word of the group"),
-         answer="c", why="Words inside a group flow together; the beats sit between the groups."),
-    dict(id=7, lessons=[5], q="What makes a greeting such as \u201cHey, Maya.\u201d feel warm and personal?",
-         options=dict(a="A gentle pitch lift on the name and a relaxed ending", b="An even, steady tone on every word", c="A fast pace so the greeting is over quickly", d="A long pause before saying her name"),
-         answer="a", why="A small lift can make the name stand out, and a relaxed ending keeps it warm."),
-    dict(id=8, lessons=[6], q="What does \u201centhusiasm with control\u201d mean?",
-         options=dict(a="Speaking as quickly and loudly as you can", b="Keeping your voice flat so no feeling shows", c="Lifting your pitch on every word in the sentence", d="Putting your energy on one detail and keeping the rest easy to follow"),
-         answer="d", why="Enthusiasm is controlled energy in motion: one detail carries the energy and the rest stays easy to follow."),
-    dict(id=9, lessons=[7], q="Someone asks if you are ready to share your idea. Which answer sounds calm and confident?",
-         options=dict(a="Answering instantly, before the question has ended", b="Taking a brief beat, then answering at a steady pace to the last word", c="Speaking quickly so you do not lose your nerve", d="Letting your voice trail off at the end of the answer"),
-         answer="b", why="A brief beat gives you room to decide what to say; then carry the answer through the final phrase."),
-    dict(id=10, lessons=[8], q="You want the listener to remember your takeaway. What should you do?",
-         options=dict(a="Fit the ideas into as little time as possible", b="Say every word with exactly the same weight", c="Give each idea room, then bring the key detail forward with pitch or stress", d="Avoid pauses so nothing interrupts the story"),
-         answer="c", why="Give each idea room and make the takeaway audible."),
+    dict(id=1, lessons=[2], q="What is intonation?",
+         options=dict(a="The speed of speech", b="The movement of pitch in speech", c="The pronunciation of individual sounds"),
+         answer="b", why="Intonation is the movement of pitch in speech: how your voice rises and falls."),
+    dict(id=2, lessons=[2], q="What can rising intonation at the end of a statement communicate?",
+         options=dict(a="Uncertainty or a request for confirmation", b="Absolute certainty", c="Anger"),
+         answer="a", why="A rising ending can signal uncertainty or invite confirmation, as in a question."),
+    dict(id=3, lessons=[3], q="How can you make an important word stand out?",
+         options=dict(a="Pronounce it faster", b="Remove the surrounding pauses", c="Change its pitch, intensity or duration"),
+         answer="c", why="A word stands out when you change its pitch, intensity or duration."),
+    dict(id=4, lessons=[1], q="What is the purpose of a strategic pause?",
+         options=dict(a="To separate ideas and create anticipation", b="To eliminate emotional expression", c="To maintain a constant rhythm"),
+         answer="a", why="A strategic pause separates ideas and builds anticipation for what comes next."),
+    dict(id=5, lessons=[5], q="Which vocal characteristics commonly express joy?",
+         options=dict(a="Narrow pitch range and monotonous delivery", b="Wider pitch range and brighter vocal tone", c="Reduced vocal energy"),
+         answer="b", why="Joy is commonly heard in a wider pitch range and a brighter vocal tone."),
+    dict(id=6, lessons=[6], q="How can you express enthusiasm professionally?",
+         options=dict(a="Increase your volume throughout the entire speech", b="Speak as quickly as possible", c="Vary your pitch, intensity and tempo selectively"),
+         answer="c", why="Professional enthusiasm varies pitch, intensity and tempo selectively instead of staying at maximum."),
+    dict(id=7, lessons=[7], q="Which delivery is most likely to communicate calm confidence?",
+         options=dict(a="Measured tempo, deliberate pauses and firm endings", b="Rushed speech and frequent hesitation", c="Constantly rising pitch"),
+         answer="a", why="Calm confidence is heard in a measured tempo, deliberate pauses and firm endings."),
+    dict(id=8, lessons=[8], q="How can you hold your audience's attention during a presentation?",
+         options=dict(a="Maintain the same pitch throughout", b="Combine meaningful pauses, pitch variation and emphasis", c="Avoid silence completely"),
+         answer="b", why="Meaningful pauses, pitch variation and emphasis give listeners reasons to keep listening."),
+    dict(id=9, lessons=[3], q="Can changing the stressed word change the intended meaning of a sentence?",
+         options=dict(a="Only in questions", b="No", c="Yes"),
+         answer="c", why="Yes. Moving the stress changes which part of the message the listener notices, and so can change the meaning."),
+    dict(id=10, lessons=[1], q="What is the primary goal of voice control?",
+         options=dict(a="To make your voice sound deeper", b="To align your vocal delivery with your communication intention", c="To eliminate your natural speaking style"),
+         answer="b", why="Voice control means aligning your vocal delivery with what you intend to communicate."),
 ]
 _QUIZ = {q["id"]: q for q in QUIZ}
 
@@ -782,7 +773,8 @@ def session_status(id: str, user=Depends(get_current_user), db: Session = Depend
 
 @router.get("/quiz")
 def quiz_questions(user=Depends(get_current_user)):
-    """The knowledge quiz (part 1 of the final assessment). Question and answer order change on every attempt; answers are never sent."""
+    """The knowledge quiz (part 1 of the final assessment). One question at a time on the page; answers are never sent.
+    Question order and answer positions are randomised on every attempt; scoring uses the option ids, not their positions."""
     qs = list(QUIZ)
     random.shuffle(qs)
     out = []
@@ -800,20 +792,163 @@ class QuizIn(BaseModel):
 @router.post("/quiz/submit")
 def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
     total = len(QUIZ)
-    score, missed = 0, []
+    score, review = 0, []
     for q in QUIZ:
-        if str(b.answers.get(str(q["id"]), b.answers.get(q["id"], ""))) == q["answer"]:
-            score += 1
-        else:
-            missed.append({"id": q["id"], "q": q["q"], "lessons": q["lessons"], "why": q["why"]})
+        given = str(b.answers.get(str(q["id"]), b.answers.get(q["id"], "")))
+        ok = given == q["answer"]
+        score += 1 if ok else 0
+        review.append({"id": q["id"], "q": q["q"], "correct": ok, "lessons": q["lessons"], "why": q["why"],
+                       "yourAnswer": q["options"].get(given), "correctAnswer": q["options"][q["answer"]]})
     percent = round(100 * score / total)
     passed = percent >= CONFIG["quiz"]["passPercent"]
     db.add(AcademyQuizAttempt(user_id=user.id, score=score, total=total, passed=1 if passed else 0))
     db.commit()
     cert = maybe_issue_certificate(db, user) if passed else db.query(AcademyCertificate).filter_by(user_id=user.id).first()
     return {"score": score, "total": total, "percent": percent, "passed": passed, "passPercent": CONFIG["quiz"]["passPercent"],
-            "missed": [] if passed else missed, "assessment": _assessment(db, user.id),
+            "review": review, "assessment": _assessment(db, user.id),
             "certificate": {"number": cert.number} if cert else None}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  THE BOOK  (enrolled students only; the PDF is never served from a public folder)
+#  Put the PDF at  <backend>/private/voice-control.pdf  (or set BOOK_PATH in .env).
+# ════════════════════════════════════════════════════════════════════════════
+def _book_path():
+    return os.getenv("BOOK_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private", "voice-control.pdf")
+
+
+def _book_sig(uid, exp):
+    return hmac.new(os.getenv("SECRET_KEY", "x").encode(), f"book:{uid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+@router.get("/book-link")
+def book_link(user=Depends(get_current_user)):
+    """A signed link that is valid for 2 hours. The page opens it in a new tab, at the requested page (#page=N)."""
+    if not os.path.exists(_book_path()):
+        _err(404, "book_missing")
+    exp = int(time.time()) + 7200
+    return {"url": f"/academy/book/{user.id}.{exp}.{_book_sig(user.id, exp)}"}
+
+
+@router.get("/book/{token}")
+def book_file(token: str):
+    from fastapi.responses import FileResponse
+    try:
+        uid, exp, sig = token.split(".")
+        ok = int(exp) > time.time() and hmac.compare_digest(sig, _book_sig(uid, exp))
+    except Exception:
+        ok = False
+    if not ok:
+        _err(403, "book_link_expired")
+    return FileResponse(_book_path(), media_type="application/pdf", filename="Voice-Control-Sevil-Velsha.pdf",
+                        headers={"Content-Disposition": 'inline; filename="Voice-Control-Sevil-Velsha.pdf"'})
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  SUPPORT / TALK TO THE FOUNDER   (AI answers first; a person is reached by email)
+# ════════════════════════════════════════════════════════════════════════════
+SUPPORT_EMAIL = lambda: os.getenv("SUPPORT_EMAIL", "info@voicecontrol.tech")
+_FACTS = """You are the AI assistant inside Voice Control AI Academy (voicecontrol.tech/academy), a structured voice-training programme by Sevil Velsha, based on eight years of research into English intonation and her book "Voice Control: Speak with Confidence, Influence, and Authority".
+Facts you may use:
+- Nine core lessons: 1 The Power of a Pause, 2 How Pitch Changes Meaning, 3 Stress the Word That Matters, 4 Pace and Rhythm, 5 Express Genuine Joy, 6 Show Enthusiasm with Control, 7 Sound Calm and Confident, 8 Hold Attention When You Speak, 9 Final Assessment.
+- All lessons are open from the start, in any order. Progress is saved automatically.
+- Each lesson: Learn, Watch and Listen (press Play), Practise Independently, Practise with Rina (live AI coach on video, microphone needed), Live Feedback, What you learned.
+- Practice with Rina has a limited number of attempts per lesson. Allow the microphone in the browser. Chrome or Safari on a recent device work best.
+- Certificate: pass the Final Assessment, a 10-question knowledge quiz (80% to pass, unlimited retakes) and a spoken assessment with Rina in Lesson 9. The personalised PDF certificate then appears on the dashboard.
+- Students can read Sevil's book Voice Control from the links in each lesson.
+Rules: be warm, brief (max 5 sentences) and honest. If you do not know something, or the student has a billing/account problem, or asks for Sevil personally, say a person can help and tell them to press "Talk to a person". Never invent prices, dates or policies. Never claim to be Sevil or a human."""
+_rate = {}
+
+
+def _rate_ok(key, n, secs):
+    now = time.time()
+    arr = [x for x in _rate.get(key, []) if now - x < secs]
+    if len(arr) >= n:
+        _rate[key] = arr
+        return False
+    arr.append(now)
+    _rate[key] = arr
+    return True
+
+
+def _smtp_send(to, subject, body, reply_to=None):
+    host, user, pw = os.getenv("SMTP_HOST", "smtp.hostinger.com"), os.getenv("SMTP_USER", ""), os.getenv("SMTP_PASS", "")
+    port = int(os.getenv("SMTP_PORT", "465"))
+    if not (user and pw):
+        raise RuntimeError("SMTP_USER / SMTP_PASS are not set in the backend .env")
+    msg = EmailMessage()
+    msg["From"] = os.getenv("FROM_EMAIL") or user
+    msg["To"] = to
+    msg["Subject"] = subject
+    if reply_to:
+        msg["Reply-To"] = reply_to
+    msg.set_content(body)
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, context=ssl.create_default_context(), timeout=20) as s:
+            s.login(user, pw)
+            s.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=20) as s:
+            s.starttls(context=ssl.create_default_context())
+            s.login(user, pw)
+            s.send_message(msg)
+
+
+class SupportIn(BaseModel):
+    mode: str = "support"            # support | founder
+    message: str = ""
+    history: list = []
+
+
+def _clean_history(h):
+    out = []
+    for m in (h or [])[-12:]:
+        if isinstance(m, dict) and m.get("role") in ("user", "ai") and str(m.get("text", "")).strip():
+            out.append({"role": m["role"], "text": str(m["text"])[:1000]})
+    return out
+
+
+@router.post("/support/chat")
+def support_chat(b: SupportIn, user=Depends(get_current_user)):
+    text = (b.message or "").strip()[:1000]
+    if not text:
+        _err(400, "empty")
+    if not _rate_ok(f"c{user.id}", 20, 600):
+        _err(429, "slow_down")
+    msgs = [{"role": "system", "content": _FACTS + (
+        "\nThe student chose 'Talk to the Founder': they want to ask Sevil something. Explain kindly that you are the AI assistant, answer what you can about the course, and if they want Sevil herself, tell them to press 'Talk to a person' so their message is emailed to her team." if b.mode == "founder" else "")}]
+    for m in _clean_history(b.history):
+        msgs.append({"role": "assistant" if m["role"] == "ai" else "user", "content": m["text"]})
+    msgs.append({"role": "user", "content": text})
+    try:
+        from openai import OpenAI
+        r = OpenAI(api_key=os.getenv("OPENAI_API_KEY")).chat.completions.create(
+            model=os.getenv("SUPPORT_MODEL", "gpt-4o-mini"), temperature=0.4, max_tokens=300, messages=msgs)
+        return {"reply": (r.choices[0].message.content or "").strip()}
+    except Exception as e:
+        print(f"[academy] support chat failed: {e}")
+        return {"reply": "I could not answer just now. Please press \"Talk to a person\" and your message will be emailed to our team.", "fallback": True}
+
+
+@router.post("/support/human")
+def support_human(b: SupportIn, user=Depends(get_current_user)):
+    """Emails the conversation to info@voicecontrol.tech. Reply-To is the student's own address, so the team answers from the mail app."""
+    if not _rate_ok(f"h{user.id}", 4, 3600):
+        _err(429, "slow_down")
+    note = (b.message or "").strip()[:2000]
+    lines = [("Student" if m["role"] == "user" else "AI assistant") + ": " + m["text"] for m in _clean_history(b.history)]
+    if note:
+        lines.append("Student: " + note)
+    to = SUPPORT_EMAIL()
+    who = "Message for Sevil (Talk to the Founder)" if b.mode == "founder" else "Support request"
+    body = (f"{who}\nFrom: {user.name or 'Student'} <{user.email}>\nSent: {datetime.now(timezone.utc).strftime('%d %b %Y %H:%M UTC')}\n"
+            "Reply to this email: your answer goes straight to the student.\n\n" + "\n\n".join(lines))
+    try:
+        threading.Thread(target=lambda: _smtp_send(to, f"Academy {'founder message' if b.mode == 'founder' else 'support'}: {user.email}", body, reply_to=user.email), daemon=True).start()
+    except Exception as e:
+        print(f"[academy] support mail failed: {e}")
+        _err(502, "mail_failed")
+    return {"ok": True, "message": "We've received your message. We'll reply to your email address within 24 hours."}
 
 
 @router.get("/certificate")
