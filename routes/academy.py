@@ -12,7 +12,7 @@ lesson-specific conversation. The existing live-coach code is not touched.
 
 ENV (already exist): TAVUS_API_KEY, TAVUS_REPLICA_ID, OPENAI_API_KEY, FROM_EMAIL, FRONTEND_URL, STRIPE_SECRET_KEY
 NEW ENV:  ACADEMY_STRIPE_WEBHOOK_SECRET   signing secret of the webhook  https://<api>/academy/stripe-webhook
-          ACADEMY_STRIPE_PRICE_ID         optional: a $79 one-time Price id (otherwise the price is created inline from CONFIG)
+          ACADEMY_STRIPE_PRICE_ID         optional: a $69 one-time Price id (otherwise the price is created inline from CONFIG)
           ACADEMY_COMP_EMAILS             optional: comma-separated emails that get full access without paying (owner, testers)
           ELEVENLABS_API_KEY              optional: lets the server create any missing demo recording by itself (see /academy/demo)
           DEMO_AUDIO_DIR                  optional: folder that holds lesson-N-flat.mp3 / lesson-N-guided.mp3
@@ -20,7 +20,7 @@ needs:   pip install reportlab pypdf
 
 ACCESS MODEL
   free   : Lesson 1 (learn, watch and listen, practise independently, summary, 8 pages of the book). NO live Rina session.
-  paid   : $79 one-time -> all 9 lessons, Rina (2 attempts per lesson, 2 minutes each), final assessment (3 minutes), quiz,
+  paid   : $69 one-time -> all 9 lessons, Rina (2 attempts per lesson, 2 minutes each), final assessment (3 minutes), quiz,
            certificate, the whole book. Rina sessions stay valid for 90 days from the payment; the lessons stay for life.
   Every restriction and every limit is enforced HERE (the page only shows it). A free user can never start a Tavus session.
 """
@@ -43,7 +43,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
@@ -63,11 +63,12 @@ CONFIG = {
     "sessionSeconds": {"default": 120, 9: 180},   # max length of one Rina practice: 2 minutes (lesson 9 = final assessment: 3 minutes)
     "maxSessionsPerLesson": 2,                    # Rina attempts per lesson (independent practice is unlimited)
     "maxAssessmentSessions": 3,                   # attempts at the final spoken assessment (3 minutes each)
-    "priceUsd": 79,                               # one-time price of the full Academy
+    "priceUsd": 69,                               # one-time price of the full Academy
     "coachingDays": 90,                           # Rina sessions stay valid this long after the payment
     "freeLessons": [1],                           # lessons (without Rina) open to everybody who signs up
     "minSessionSeconds": 45,                      # shorter sessions never complete a lesson
-    "minStudentWords": 8,                         # he must really have spoken
+    "minStudentWords": 8,
+    "connectSlack": 60,                           # seconds the student may need to connect before the clock starts (Rina stops by herself after that)                         # he must really have spoken
     "quiz": {"passPercent": 80},                  # knowledge quiz pass mark (10 questions -> 8 correct)
     "assessment": {"minWords": 50, "passCriteria": 3},   # of 5 criteria (pitch, tempo, pauses, emotion, clarity)
     "programName": "Voice Control AI Academy",
@@ -323,14 +324,27 @@ def tavus_start(context, greeting, max_seconds):
     if not os.getenv("TAVUS_API_KEY") or not rid:
         raise RuntimeError("TAVUS_API_KEY / TAVUS_REPLICA_ID not set")
     body = {"replica_id": rid, "conversational_context": context, "custom_greeting": greeting,
-            "properties": {"max_call_duration": max_seconds, "participant_left_timeout": 30,
-                           "participant_absent_timeout": 60, "enable_recording": False}}
+            "properties": {"max_call_duration": max_seconds + CONFIG["connectSlack"], "participant_left_timeout": 3,
+                           "participant_absent_timeout": 45, "enable_recording": False}}
+    hook = _webhook_url()
+    if hook:
+        body["callback_url"] = hook            # Tavus tells us when Rina has joined and when the call is over
     with httpx.Client(timeout=30) as c:
         r = c.post(f"{_TAVUS}/conversations", headers=_th(), json=body)
     if r.status_code >= 300:
         raise RuntimeError(f"tavus {r.status_code}: {r.text[:300]}")
     d = r.json()
     return d.get("conversation_id"), d.get("conversation_url")
+
+
+_joined = {}     # conversation_id -> time Rina joined (Tavus webhook)
+_left = {}       # conversation_id -> time the call ended (Tavus webhook)
+
+
+def _webhook_url():
+    k = os.getenv("ACADEMY_TAVUS_WEBHOOK_SECRET")
+    base = (os.getenv("API_URL") or "").rstrip("/")
+    return f"{base}/academy/tavus-webhook?k={k}" if (k and base) else ""
 
 
 def tavus_end(cid):
@@ -391,7 +405,7 @@ def _summarise(name, lesson, transcript):
     is_final = lesson == 9
     if turns < 2 or words < CONFIG["minStudentWords"]:
         return {"empty": True, "didWell": [], "improve": [], "next": "", "words": words,
-                "note": "That practice was too short for feedback. Start another one and speak a little more."}
+                "note": f"That practice was too short for feedback. Rina needs at least about {CONFIG['minStudentWords']} words, roughly {CONFIG['minSessionSeconds']} seconds of your speaking. Start another one and speak a little more."}
     user_msg = f"Student first name: {name}\nLesson {lesson}: {LESSONS[lesson]['title']}\nPractice text: {LESSONS[lesson]['text']}\n\nTranscript:\n{transcript[-9000:]}"
     try:
         from openai import OpenAI
@@ -409,7 +423,7 @@ def _summarise(name, lesson, transcript):
         return out
     except Exception as e:
         print(f"[academy] summary failed: {e}")
-        return {"empty": True, "didWell": [], "improve": [], "next": "", "words": words,
+        return {"empty": True, "technical": True, "didWell": [], "improve": [], "next": "", "words": words,
                 "note": "We couldn't generate your feedback this time. Please try the practice again."}
 
 
@@ -417,6 +431,25 @@ def _summarise(name, lesson, transcript):
 #  SESSIONS
 # ════════════════════════════════════════════════════════════════════════════
 _timers = {}
+
+
+def _watchdog():
+    """Every minute: closes any session that is past its time, even if nobody is on the site (so Tavus never runs unnoticed)."""
+    while True:
+        time.sleep(60)
+        db = None
+        try:
+            db = _own_db()
+            sweep_overdue(db)
+        except Exception as e:
+            print(f"[academy] watchdog: {e}")
+        finally:
+            if db is not None:
+                db.close()
+
+
+_wd = threading.Thread(target=_watchdog, daemon=True)
+_wd.start()
 
 
 def _own_db():
@@ -432,8 +465,11 @@ def end_session(sid, user_id=None, db=None):
             return None
         if s.status != "active":
             return s
-        secs = max(0, int((_now() - _aware(s.started_at)).total_seconds()))
+        jt = _joined.get(s.conversation_id)
+        t0 = datetime.fromtimestamp(jt, tz=timezone.utc) if jt else _aware(s.started_at)
+        secs = max(0, int((_now() - t0).total_seconds()))
         s.seconds = min(secs, s.max_seconds + GRACE)
+        _joined.pop(s.conversation_id, None); _left.pop(s.conversation_id, None)
         s.status, s.ended_at = "ended", _now()
         db.commit()
         t = _timers.pop(sid, None)
@@ -470,8 +506,13 @@ def finalise_session(sid):
             time.sleep(7)
         user = db.query(models.User).get(s.user_id)
         out = _summarise(_first(user), s.lesson, transcript)
+        void = (not transcript.strip()) or bool(out.get("technical"))
+        if void:        # never connected / nothing recorded / feedback could not be made: a technical problem, NOT the student's attempt
+            out = {"empty": True, "void": True, "didWell": [], "improve": [], "next": "", "words": 0,
+                   "note": ("We could not generate your feedback because of a technical problem. " if transcript.strip() else "We could not connect or record this session. ")
+                           + "This attempt has not been used. Please try again."}
         newly = False
-        ok = (not out.get("empty")) and (s.seconds or 0) >= CONFIG["minSessionSeconds"]
+        ok = (not void) and (not out.get("empty")) and (s.seconds or 0) >= CONFIG["minSessionSeconds"]
         if s.lesson == 9:
             ok = ok and bool(out.get("passed"))
         if ok:
@@ -485,7 +526,7 @@ def finalise_session(sid):
                 print(f"[academy] certificate: {e}")
             s = db.query(AcademySession).filter_by(id=sid).first()
             s.completed_lesson = s.lesson
-        s.summary, s.status, s.finalising = json.dumps(out), "done", 0
+        s.summary, s.status, s.finalising = json.dumps(out), ("void" if void else "done"), 0
         db.commit()
         if not out.get("empty"):
             try:  # feed the existing memory so the main coach and emails know about it
@@ -508,7 +549,7 @@ def sweep_overdue(db, user_id=None):
     if user_id:
         q = q.filter(AcademySession.user_id == user_id)
     for s in q.all():
-        if _now() > _aware(s.started_at) + timedelta(seconds=s.max_seconds + 30):
+        if _now() > _aware(s.started_at) + timedelta(seconds=s.max_seconds + CONFIG["connectSlack"] + 30):
             end_session(s.id, db=db)
 
 
@@ -594,6 +635,44 @@ def _new_number(db):
             return n
 
 
+def send_certificate_email(user, student_name, number, issued_at, db):
+    """Congratulations email with the personalised certificate PDF attached (Resend, through the site's email_service)."""
+    try:
+        import email_service as es
+        pdf = build_certificate_pdf(student_name, number, _aware(issued_at) or _now())
+        front = os.getenv("FRONTEND_URL", "https://voicecontrol.tech")
+        first = es._get_first_name(user.name)
+        subject = "Congratulations! Your Voice Control Academy certificate"
+        inner = f"""    <div style="padding:28px 0 8px;"><p style="font-size:26px;color:{es._INK};line-height:1.4;margin:0 0 20px;">Hi {first},</p></div>
+    <h1 style="font-family:{es._SERIF};font-size:36px;font-weight:700;color:{es._INK};margin:0 0 10px;line-height:1.15;">Congratulations.</h1>
+    <p style="font-size:16px;color:{es._MUTED};margin:0 0 24px;">You have passed both parts of the Voice Control Academy final assessment.</p>
+    <div style="height:1px;background:{es._LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{es._MUTED};line-height:1.75;margin:0 0 24px;">Your personalised certificate is attached to this email as a PDF, and you can always download it again from your Academy dashboard.</p>
+    <div style="background:#FFFFFF;border:1px solid {es._LINE};border-radius:12px;padding:20px 22px;margin:0 0 32px;">
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{es._GOLD};font-weight:600;margin:0 0 8px;font-family:{es._SANS};">Awarded to</p>
+      <p style="font-family:{es._SERIF};font-size:22px;font-weight:700;color:{es._INK};margin:0 0 14px;">{student_name}</p>
+      <p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{es._GOLD};font-weight:600;margin:0 0 8px;font-family:{es._SANS};">Certificate ID</p>
+      <p style="font-family:{es._SERIF};font-size:18px;font-weight:700;color:{es._INK};margin:0;">{number}</p>
+    </div>
+    {es._rina_button(es._app_link(front, "/academy#learn"), "View my certificate &rarr;")}"""
+        html = es._rina_shell(front, inner)
+        try:
+            resp = es.resend.Emails.send({"from": es.FROM_EMAIL, "to": user.email, "subject": subject, "html": html,
+                                          "attachments": [{"filename": f"Voice-Control-Academy-Certificate-{number}.pdf", "content": list(pdf)}]})
+            db.add(models.EmailLog(user_id=user.id, email_type="academy_certificate", email_subject=subject, status="sent", resend_id=resp.get("id", "")))
+            db.commit()
+            return True
+        except Exception as e:
+            db.rollback()
+            print(f"[academy] certificate email with PDF failed: {e}")
+            db.add(models.EmailLog(user_id=user.id, email_type="academy_certificate", email_subject=subject, status="failed"))
+            db.commit()
+            return bool(es.send_academy_certificate_email(user, number, db))      # fallback: the original email (link only)
+    except Exception as e:
+        print(f"[academy] certificate email: {e}")
+        return False
+
+
 def maybe_issue_certificate(db, user):
     """Issued automatically once the FINAL ASSESSMENT is passed: knowledge quiz passed + spoken assessment (lesson 9) passed.
     No other lesson is required."""
@@ -605,11 +684,7 @@ def maybe_issue_certificate(db, user):
     cert = AcademyCertificate(user_id=user.id, number=_new_number(db), student_name=(user.name or "Student").strip(), issued_at=_now())
     db.add(cert)
     db.commit()
-    try:
-        import email_service
-        email_service.send_academy_certificate_email(user, cert.number, db)
-    except Exception as e:
-        print(f"[academy] certificate email: {e}")
+    send_certificate_email(user, cert.student_name, cert.number, cert.issued_at, db)
     return cert
 
 
@@ -740,10 +815,148 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
             fb = {"lesson": last.lesson, "didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", "")}
     access = {"paid": acc["paid"], "priceUsd": CONFIG["priceUsd"], "freeLessons": CONFIG["freeLessons"], "coachingDays": CONFIG["coachingDays"],
               "coachingUntil": acc["coachingUntil"].isoformat() if acc["coachingUntil"] else None, "coachingExpired": acc["coachingExpired"],
-              "canPractise": acc["paid"] and not acc["coachingExpired"]}
-    return {"user": {"name": user.name}, "access": access, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
+              "canPractise": acc["paid"] and not acc["coachingExpired"], "minWords": CONFIG["minStudentWords"], "minSeconds": CONFIG["minSessionSeconds"]}
+    return {"user": {"name": user.name, "email": user.email}, "access": access, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
             "requireSteps": False, "assessment": _assessment(db, user.id, done),
             "certificate": {"number": cert.number, "issuedAt": cert.issued_at.isoformat()} if cert else None, "lastFeedback": fb}
+
+
+# ───────────── Sign-up inside the Academy (name + email only), welcome email with a secure link ─────────────
+_reg_hits = {}
+
+
+def _reg_rate(key, per_hour=10):
+    now = time.time()
+    arr = [t for t in _reg_hits.get(key, []) if now - t < 3600]
+    if len(arr) >= per_hour:
+        _err(429, "too_many")
+    arr.append(now); _reg_hits[key] = arr
+    if len(_reg_hits) > 5000:
+        _reg_hits.clear()
+
+
+def _magic_make(uid, days=7):
+    import base64
+    from auth import SECRET_KEY
+    body = f"{uid}.{int(time.time()) + days * 86400}"
+    sig = hmac.new(SECRET_KEY.encode(), ("academy-magic:" + body).encode(), "sha256").hexdigest()[:40]
+    return base64.urlsafe_b64encode(f"{body}.{sig}".encode()).decode().rstrip("=")
+
+
+def _magic_read(tok):
+    import base64
+    from auth import SECRET_KEY
+    try:
+        raw = base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4)).decode()
+        uid, exp, sig = raw.split(".")
+        good = hmac.new(SECRET_KEY.encode(), f"academy-magic:{uid}.{exp}".encode(), "sha256").hexdigest()[:40]
+        if hmac.compare_digest(sig, good) and int(exp) > time.time():
+            return int(uid)
+    except Exception:
+        pass
+    return None
+
+
+def _send_access_email(user, db, welcome):
+    """Branded email with a secure one-click link into the Academy (Resend, through the site's email_service)."""
+    try:
+        import email_service as es
+        front = _front()
+        link = f"{front}/academy?magic={_magic_make(user.id)}"
+        first = es._get_first_name(user.name)
+        if welcome:
+            subject, head, sub = "Welcome to Voice Control Academy", "Welcome to Voice Control Academy.", "Your first lesson is free and ready for you."
+            body = "Press the button below to open the Academy and start your first lesson, The Power of a Pause. The link signs you in securely, so there is no password to remember."
+            btn = "Start my free lesson &rarr;"
+        else:
+            subject, head, sub = "Your Voice Control Academy sign-in link", "Your sign-in link.", "One click and you are back in."
+            body = "Press the button below to sign in to Voice Control Academy. The link is personal to you and stays valid for 7 days."
+            btn = "Open my Academy &rarr;"
+        inner = f"""    <div style="padding:28px 0 8px;"><p style="font-size:26px;color:{es._INK};line-height:1.4;margin:0 0 20px;">Hi {first},</p></div>
+    <h1 style="font-family:{es._SERIF};font-size:34px;font-weight:700;color:{es._INK};margin:0 0 10px;line-height:1.15;">{head}</h1>
+    <p style="font-size:16px;color:{es._MUTED};margin:0 0 24px;">{sub}</p>
+    <div style="height:1px;background:{es._LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{es._MUTED};line-height:1.75;margin:0 0 28px;">{body}</p>
+    {es._rina_button(link, btn)}
+    <p style="font-size:13px;color:{es._MUTED};line-height:1.6;margin:28px 0 0;">If you did not ask for this email, you can safely ignore it.</p>"""
+        html = es._rina_shell(front, inner)
+        resp = es.resend.Emails.send({"from": es.FROM_EMAIL, "to": user.email, "subject": subject, "html": html})
+        db.add(models.EmailLog(user_id=user.id, email_type="academy_welcome" if welcome else "academy_signin", email_subject=subject, status="sent", resend_id=resp.get("id", "")))
+        db.commit()
+        return True
+    except Exception as e:
+        db.rollback()
+        print(f"[academy] access email: {e}")
+        return False
+
+
+class RegisterIn(BaseModel):
+    name: str
+    email: str
+
+
+@router.post("/register")
+def academy_register(b: RegisterIn, request: Request, bg: BackgroundTasks, db: Session = Depends(get_db)):
+    """New visitor: first name + email -> account, signed in at once, welcome email with a secure link goes out in the background."""
+    import re
+    from auth import create_access_token, hash_password
+    _reg_rate(request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip())
+    name, email = (b.name or "").strip()[:60], (b.email or "").strip().lower()
+    if len(name) < 1 or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]{2,}", email):
+        _err(400, "invalid")
+    if db.query(models.User).filter(func.lower(models.User.email) == email).first():
+        _err(409, "exists")
+    user = models.User(name=name, email=email, password_hash=hash_password(secrets.token_urlsafe(24)))
+    db.add(user)
+    try:
+        db.commit()
+    except Exception:
+        db.rollback(); _err(409, "exists")
+    db.refresh(user)
+    def work(uid):
+        d = _own_db()
+        try:
+            u = d.query(models.User).get(uid)
+            if u: _send_access_email(u, d, True)
+        finally:
+            d.close()
+    bg.add_task(work, user.id)
+    return {"access_token": create_access_token({"sub": str(user.id)}), "token_type": "bearer", "name": user.name, "email": user.email}
+
+
+class MagicIn(BaseModel):
+    token: str
+
+
+@router.post("/magic")
+def academy_magic(b: MagicIn, db: Session = Depends(get_db)):
+    from auth import create_access_token
+    uid = _magic_read(b.token or "")
+    user = db.query(models.User).get(uid) if uid else None
+    if not user:
+        _err(400, "link_expired")
+    return {"access_token": create_access_token({"sub": str(user.id)}), "token_type": "bearer", "name": user.name, "email": user.email}
+
+
+class LinkIn(BaseModel):
+    email: str
+
+
+@router.post("/signin-link")
+def academy_signin_link(b: LinkIn, request: Request, bg: BackgroundTasks, db: Session = Depends(get_db)):
+    """Existing student forgot the password / never set one: we email a sign-in link. Always answers ok (no account guessing)."""
+    _reg_rate("l" + request.headers.get("x-forwarded-for", request.client.host if request.client else "?").split(",")[0].strip(), 6)
+    user = db.query(models.User).filter(func.lower(models.User.email) == (b.email or "").strip().lower()).first()
+    if user:
+        def work(uid):
+            d = _own_db()
+            try:
+                u = d.query(models.User).get(uid)
+                if u: _send_access_email(u, d, False)
+            finally:
+                d.close()
+        bg.add_task(work, user.id)
+    return {"ok": True}
 
 
 class StepIn(BaseModel):
@@ -786,8 +999,11 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         _err(403, "coaching_expired")
     done = _completed_set(db, user.id)
     p = db.query(AcademyProgress).filter_by(user_id=user.id, lesson=b.lesson).first()
-    if db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.status.in_(["active", "starting"])).first():
-        _err(409, "session_active")
+    for old in db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.status == "active").all():
+        end_session(old.id, db=db)                 # a forgotten session (closed tab, reload) is closed now, so it can never run on in the background
+    if db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.status == "starting",
+                                       AcademySession.started_at > _now() - timedelta(seconds=30)).first():
+        _err(409, "session_active")                # a start that is still being set up (double click)
     used = db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.lesson == b.lesson,
                                            AcademySession.status.in_(["done", "ended", "active"])).count()
     cap = CONFIG["maxAssessmentSessions"] if b.lesson == 9 else CONFIG["maxSessionsPerLesson"]
@@ -813,11 +1029,11 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
         db.add(p)
     p.practised = 1
     db.commit()
-    t = threading.Timer(max_sec + GRACE, end_session, args=(sid,))  # hard stop even if the browser closes
+    t = threading.Timer(max_sec + CONFIG["connectSlack"] + GRACE, end_session, args=(sid,))  # hard stop even if the browser closes
     t.daemon = True
     t.start()
     _timers[sid] = t
-    return {"sessionId": sid, "url": url, "maxSeconds": max_sec}
+    return {"sessionId": sid, "url": url, "maxSeconds": max_sec, "webhook": bool(_webhook_url())}
 
 
 class EndIn(BaseModel):
@@ -831,13 +1047,34 @@ def session_end(b: EndIn, user=Depends(get_current_user), db: Session = Depends(
     return {"ok": True}
 
 
+@router.post("/tavus-webhook")
+async def tavus_webhook(request: Request, k: str = ""):
+    """Tavus calls this when Rina joins the call and when the call is over. Set ACADEMY_TAVUS_WEBHOOK_SECRET (any long random text) and API_URL."""
+    sec = os.getenv("ACADEMY_TAVUS_WEBHOOK_SECRET")
+    if not sec or not hmac.compare_digest(k, sec):
+        _err(403, "forbidden")
+    try:
+        d = await request.json()
+    except Exception:
+        return {"ok": True}
+    ev, cid = str(d.get("event_type") or ""), d.get("conversation_id")
+    if cid and "replica_joined" in ev:
+        _joined[cid] = time.time()
+    elif cid and "shutdown" in ev:
+        _left[cid] = time.time()
+    return {"ok": True}
+
+
 @router.get("/session/status")
 def session_status(id: str, user=Depends(get_current_user), db: Session = Depends(get_db)):
     s = db.query(AcademySession).filter_by(id=id, user_id=user.id).first()
     if not s:
         _err(404, "not_found")
     cert = db.query(AcademyCertificate).filter_by(user_id=user.id).first()
-    return {"status": s.status, "summary": _json(s.summary, None), "completedLesson": s.completed_lesson,
+    if s.status == "active" and s.conversation_id in _left:       # the student left the call from inside the video: close it now
+        end_session(s.id, db=db)
+        s = db.query(AcademySession).filter_by(id=id, user_id=user.id).first()
+    return {"status": s.status, "joined": s.conversation_id in _joined, "summary": _json(s.summary, None), "completedLesson": s.completed_lesson,
             "assessment": _assessment(db, user.id), "certificate": {"number": cert.number} if cert else None}
 
 
@@ -886,7 +1123,7 @@ def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends
 
 
 # ════════════════════════════════════════════════════════════════════════════
-#  PAYMENT  ($79, one time, Stripe Checkout)   /checkout -> Stripe -> /claim  (+ webhook as the safety net)
+#  PAYMENT  ($69, one time, Stripe Checkout)   /checkout -> Stripe -> /claim  (+ webhook as the safety net)
 # ════════════════════════════════════════════════════════════════════════════
 def _front():
     return os.getenv("FRONTEND_URL", "https://voicecontrol.tech").rstrip("/")
@@ -1122,7 +1359,7 @@ DEMO_CLIPS = {
     (6, "flat"): ("We've finally completed the project, and I can't wait to show you what we've achieved!", _FLAT),
     (6, "guided"): (f"We've finally completed the project{_B(0.4)}and I can't wait to show you what we've achieved!", _GUIDED),
     (7, "flat"): ("Our decision is based on facts, and we are prepared to stand by it?", _FLAT),
-    (7, "guided"): (f"Our decision is based on facts.{_B(0.7)}And we are prepared to stand by it.", _GUIDED),
+    (7, "guided"): (f"Our decision is based on FACTS.{_B(0.7)}And we are prepared to STAND BY IT.", _GUIDED),
     (8, "flat"): ("Today, we are introducing a revolutionary technology that will change the way people communicate.", _FLAT),
     (8, "guided"): (f"Today,{_B(0.5)}we are introducing a revolutionary technology{_B(0.5)}that will change the way people communicate.", _GUIDED),
 }
@@ -1164,7 +1401,7 @@ def demo_audio(lesson: int, key: str):
     clip = DEMO_CLIPS.get((lesson, key))
     if not clip:
         _err(404, "not_found")
-    path = os.path.join(_demo_dir(), f"lesson-{lesson}-{key}.mp3")
+    path = os.path.join(_demo_dir(), f"lesson-{lesson}-{key}{'-v2' if lesson == 7 else ''}.mp3")     # lesson 7: new file name, so the old wrong clip is never served again
     if not os.path.exists(path):
         lock = _demo_locks.setdefault(path, threading.Lock())
         with lock:
@@ -1186,7 +1423,7 @@ SUPPORT_EMAIL = lambda: os.getenv("SUPPORT_EMAIL", "info@voicecontrol.tech")
 _FACTS = """You are the AI assistant inside Voice Control AI Academy (voicecontrol.tech/academy), a structured voice-training programme by Sevil Velsha, based on eight years of research into English intonation and her book "Voice Control: Speak with Confidence, Influence, and Authority".
 Facts you may use:
 - Nine core lessons: 1 The Power of a Pause, 2 How Pitch Changes Meaning, 3 Stress the Word That Matters, 4 Pace and Rhythm, 5 Express Genuine Joy, 6 Show Enthusiasm with Control, 7 Sound Calm and Confident, 8 Hold Attention When You Speak, 9 Final Assessment.
-- Lesson 1 is free. The full Academy (all nine lessons, live practice with Rina, the Voice Control book, the final assessment and certificate) is a one-time payment of $79, no subscription. Lessons stay open for life.
+- Lesson 1 is free. The full Academy (all nine lessons, live practice with Rina, the Voice Control book, the final assessment and certificate) is a one-time payment of $69, no subscription. Lessons stay open for life.
 - Each lesson: Learn, Watch and Listen (press Play), Practise Independently, Practise with Rina (live AI coach on video, paying students only, microphone needed), What you learned, Learn from World Leaders.
 - Rina: up to 2 minutes and 2 attempts per lesson; the final spoken assessment is up to 3 minutes. Rina sessions are valid for 90 days from the payment. Independent practice is unlimited. Allow the microphone in the browser. Chrome or Safari on a recent device work best.
 - Certificate: pass the Final Assessment, a 10-question knowledge quiz (80% to pass, unlimited retakes) and a spoken assessment with Rina in Lesson 9. The personalised PDF certificate then appears on the dashboard.
@@ -1284,6 +1521,20 @@ def support_human(b: SupportIn, user=Depends(get_current_user)):
         print(f"[academy] support mail failed: {e}")
         _err(502, "mail_failed")
     return {"ok": True, "message": "We've received your message. We'll reply to your email address within 24 hours."}
+
+
+@router.get("/admin/test-certificate")
+def test_certificate(email: str, secret: str = "", db: Session = Depends(get_db)):
+    """For you only: sends a REAL certificate email (same design, sender, subject and PDF as a graduate gets) to a registered user's address.
+    Nothing is saved, no certificate is issued. Open: /academy/admin/test-certificate?secret=<ACADEMY_ADMIN_SECRET or CRON_SECRET>&email=<registered email>"""
+    sec = os.getenv("ACADEMY_ADMIN_SECRET") or os.getenv("CRON_SECRET")
+    if not sec or not hmac.compare_digest(secret, sec):
+        _err(403, "forbidden")
+    user = db.query(models.User).filter(func.lower(models.User.email) == email.strip().lower()).first()
+    if not user:
+        _err(404, "not_found")
+    ok = send_certificate_email(user, (user.name or "Student").strip(), "VCA-TEST-0001", _now(), db)
+    return {"sent": bool(ok), "to": user.email, "name": (user.name or "Student").strip(), "note": "Check the inbox AND the spam folder. The PDF is attached."}
 
 
 @router.get("/certificate")
