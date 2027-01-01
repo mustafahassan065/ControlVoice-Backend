@@ -26,6 +26,7 @@ ACCESS MODEL
 """
 import base64
 import hmac
+import html as _html
 import hashlib
 import io
 import smtplib
@@ -66,8 +67,8 @@ CONFIG = {
     "priceUsd": 69,                               # one-time price of the full Academy
     "coachingDays": 90,                           # Rina sessions stay valid this long after the payment
     "freeLessons": [1],                           # lessons (without Rina) open to everybody who signs up
-    "minSessionSeconds": 45,                      # shorter sessions never complete a lesson
-    "minStudentWords": 8,
+    "minSessionSeconds": int(os.getenv("ACADEMY_MIN_SECONDS", "10")),   # only a sanity floor: the lesson is judged on what the student said, not on the clock
+    "minStudentWords": int(os.getenv("ACADEMY_MIN_WORDS", "5")),        # one clear sentence is enough
     "connectSlack": 60,                           # seconds the student may need to connect before the clock starts (Rina stops by herself after that)                         # he must really have spoken
     "quiz": {"passPercent": 80},                  # knowledge quiz pass mark (10 questions -> 8 correct)
     "assessment": {"minWords": 50, "passCriteria": 3},   # of 5 criteria (pitch, tempo, pauses, emotion, clarity)
@@ -403,9 +404,9 @@ def _summarise(name, lesson, transcript):
     words = sum(len(l.split(":", 1)[1].split()) for l in transcript.splitlines() if l.startswith("Student:"))
     turns = len([l for l in transcript.splitlines() if l.startswith("Student:")])
     is_final = lesson == 9
-    if turns < 2 or words < CONFIG["minStudentWords"]:
+    if turns < 1 or words < CONFIG["minStudentWords"]:
         return {"empty": True, "didWell": [], "improve": [], "next": "", "words": words,
-                "note": f"That practice was too short for feedback. Rina needs at least about {CONFIG['minStudentWords']} words, roughly {CONFIG['minSessionSeconds']} seconds of your speaking. Start another one and speak a little more."}
+                "note": "We did not hear enough speech for a reliable assessment. Your practice attempt has been restored. Please try again and say your sentence clearly."}
     user_msg = f"Student first name: {name}\nLesson {lesson}: {LESSONS[lesson]['title']}\nPractice text: {LESSONS[lesson]['text']}\n\nTranscript:\n{transcript[-9000:]}"
     try:
         from openai import OpenAI
@@ -487,6 +488,50 @@ def end_session(sid, user_id=None, db=None):
             db.close()
 
 
+def _assess_mail(user_id, sid, lesson, out):
+    """The personalised assessment by email (Resend). If there was not enough speech, a short note that the attempt is restored."""
+    d = _own_db()
+    try:
+        import email_service as es
+        u = d.query(models.User).get(user_id)
+        if not u or not u.email:
+            return
+        etype = f"academy_assess_{sid}"
+        if d.query(models.EmailLog).filter_by(user_id=u.id, email_type=etype, status="sent").first():
+            return
+        front, first, title = _front(), es._get_first_name(u.name), LESSONS[lesson]["title"]
+        link = f"{front}/academy?magic={_magic_make(u.id)}"
+        def ul(items):
+            return "<ul style=\"margin:0 0 20px;padding-left:22px;\">" + "".join(f'<li style="font-size:16px;color:{es._MUTED};line-height:1.7;margin:0 0 6px;">{_html.escape(str(x))}</li>' for x in items) + "</ul>"
+        def h(t):
+            return f'<p style="font-size:11px;letter-spacing:0.18em;text-transform:uppercase;color:{es._GOLD};font-weight:600;margin:22px 0 8px;font-family:{es._SANS};">{t}</p>'
+        if out.get("void"):
+            subject = f"Let's try your practice again — Lesson {lesson} | Voice Control Academy"
+            body = (f'<p style="font-size:17px;color:{es._MUTED};line-height:1.75;margin:0 0 22px;">{_html.escape(out.get("note", ""))}</p>'
+                    f'{es._rina_button(link, "Practise again &rarr;")}')
+            head = "Let&rsquo;s try that once more."
+        else:
+            subject = f"Your Voice Assessment — Lesson {lesson} | Voice Control Academy"
+            head = "Congratulations on completing your practice session with Rina."
+            body = (f'<p style="font-size:16px;color:{es._INK};font-weight:600;margin:0 0 4px;">Lesson {lesson} — {_html.escape(title)}</p>'
+                    + h("What you did well") + ul(out.get("didWell") or []) + h("What needs improvement") + ul(out.get("improve") or [])
+                    + h("Your recommended exercise") + f'<p style="font-size:16px;color:{es._MUTED};line-height:1.7;margin:0 0 26px;">{_html.escape(out.get("next") or "")}</p>'
+                    + es._rina_button(link, "Continue Your Training &rarr;")
+                    + f'<p style="font-size:15px;color:{es._MUTED};line-height:1.7;margin:22px 0 0;">Keep practising. Every conversation is an opportunity to strengthen your voice.</p>')
+        inner = f"""    <div style="padding:28px 0 8px;"><p style="font-size:24px;color:{es._INK};margin:0 0 14px;">Hello {first},</p></div>
+    <h1 style="font-family:{es._SERIF};font-size:26px;font-weight:700;color:{es._INK};margin:0 0 16px;line-height:1.25;">{head}</h1>
+    {body}
+    <p style="font-size:17px;font-weight:700;color:{es._INK};margin:26px 0 0;">Sevil Velsha</p>
+    <p style="font-size:14px;color:{es._MUTED};margin:2px 0 0;line-height:1.6;">Author &amp; Founder<br>Voice Control Academy</p>"""
+        resp = es.resend.Emails.send({"from": es.FROM_EMAIL, "to": u.email, "subject": subject, "html": es._rina_shell(front, inner)})
+        d.add(models.EmailLog(user_id=u.id, email_type=etype, email_subject=subject, status="sent", resend_id=resp.get("id", "")))
+        d.commit()
+    except Exception as e:
+        print(f"[academy] assessment mail: {e}")
+    finally:
+        d.close()
+
+
 def finalise_session(sid):
     db = _own_db()
     try:
@@ -506,13 +551,14 @@ def finalise_session(sid):
             time.sleep(7)
         user = db.query(models.User).get(s.user_id)
         out = _summarise(_first(user), s.lesson, transcript)
-        void = (not transcript.strip()) or bool(out.get("technical"))
-        if void:        # never connected / nothing recorded / feedback could not be made: a technical problem, NOT the student's attempt
+        void = (not transcript.strip()) or bool(out.get("technical")) or bool(out.get("empty"))
+        if void:        # not connected / nothing recorded / too little speech / feedback failed: the attempt is restored
+            why = ("We could not generate your assessment because of a technical problem. " if out.get("technical")
+                   else "We did not hear enough speech for a reliable assessment. " if transcript.strip() else "We could not connect or record this session. ")
             out = {"empty": True, "void": True, "didWell": [], "improve": [], "next": "", "words": 0,
-                   "note": ("We could not generate your feedback because of a technical problem. " if transcript.strip() else "We could not connect or record this session. ")
-                           + "This attempt has not been used. Please try again."}
+                   "note": why + "Your practice attempt has been restored. Please try again and say your sentence clearly."}
         newly = False
-        ok = (not void) and (not out.get("empty")) and (s.seconds or 0) >= CONFIG["minSessionSeconds"]
+        ok = (not void) and (not out.get("empty"))
         if s.lesson == 9:
             ok = ok and bool(out.get("passed"))
         if ok:
@@ -528,6 +574,7 @@ def finalise_session(sid):
             s.completed_lesson = s.lesson
         s.summary, s.status, s.finalising = json.dumps(out), ("void" if void else "done"), 0
         db.commit()
+        _assess_mail(s.user_id, sid, s.lesson, out)
         if not out.get("empty"):
             try:  # feed the existing memory so the main coach and emails know about it
                 db.add(models.SessionSummary(
@@ -820,12 +867,21 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         j = _json(last.summary, {})
         if not j.get("empty"):
             fb = {"lesson": last.lesson, "didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", "")}
+    progress, notice = [], None
+    for r in db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.summary.isnot(None)).order_by(AcademySession.started_at.desc()).limit(40).all():
+        j = _json(r.summary, {})
+        if j.get("void") and notice is None and r.started_at and _aware(r.started_at) > _now() - timedelta(days=3):
+            notice = f"Lesson {r.lesson}: {j.get('note', '')}"
+        if not j.get("empty") and j.get("didWell"):
+            progress.append({"id": r.id, "lesson": r.lesson, "title": LESSONS[r.lesson]["title"], "at": _aware(r.started_at).isoformat(),
+                             "didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", "")})
     access = {"paid": acc["paid"], "priceUsd": CONFIG["priceUsd"], "freeLessons": CONFIG["freeLessons"], "coachingDays": CONFIG["coachingDays"],
               "coachingUntil": acc["coachingUntil"].isoformat() if acc["coachingUntil"] else None, "coachingExpired": acc["coachingExpired"],
               "canPractise": acc["paid"] and not acc["coachingExpired"], "minWords": CONFIG["minStudentWords"], "minSeconds": CONFIG["minSessionSeconds"]}
     return {"user": {"name": user.name, "email": user.email}, "access": access, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
             "requireSteps": False, "assessment": _assessment(db, user.id, done),
-            "certificate": {"number": cert.number, "issuedAt": cert.issued_at.isoformat()} if cert else None, "lastFeedback": fb}
+            "certificate": {"number": cert.number, "issuedAt": cert.issued_at.isoformat()} if cert else None, "lastFeedback": fb,
+            "progress": progress[:20], "notice": notice}
 
 
 # ───────────── Sign-up inside the Academy (name + email only), welcome email with a secure link ─────────────
