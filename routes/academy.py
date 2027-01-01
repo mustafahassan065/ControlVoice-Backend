@@ -562,6 +562,13 @@ def _complete(db, user_id, lesson):
         db.add(r)
     r.status, r.completed_at = "completed", _now()
     db.commit()
+    if lesson == 1:
+        try:
+            u = db.query(models.User).get(user_id)
+            if u and not _access(db, u)["paid"]:
+                _event_mail("lesson1", user_id)
+        except Exception as e:
+            print(f"[academy] lesson1 mail: {e}")
     return True
 
 
@@ -890,6 +897,49 @@ def _send_access_email(user, db, welcome):
         return False
 
 
+def _event_mail(kind, user_id):
+    """Event emails (Resend, Rina shell), once per person, in the background:
+       purchase   -> "Welcome to Voice Control Academy" (the student sequence starts here; sales emails stop)
+       lesson1    -> "Ready for your next lesson?" (free student finished Lesson 1)"""
+    def work():
+        d = _own_db()
+        try:
+            import email_service as es
+            u = d.query(models.User).get(user_id)
+            if not u or not u.email:
+                return
+            etype = "academy_purchased" if kind == "purchase" else "academy_lesson1_done"
+            if d.query(models.EmailLog).filter_by(user_id=u.id, email_type=etype, status="sent").first():
+                return
+            front, first = _front(), es._get_first_name(u.name)
+            link = f"{front}/academy?magic={_magic_make(u.id)}"
+            if kind == "purchase":
+                subject, head, sub = "Welcome to Voice Control Academy", "Welcome to the full Academy.", "Your payment is confirmed and every lesson is now open."
+                body = ("You now have all nine lessons, live practice with Rina, the Voice Control book, the final assessment and your certificate. "
+                        "A good way to begin: open your next lesson, watch it, then practise it out loud with Rina.")
+                btn = "Continue learning &rarr;"
+            else:
+                subject, head, sub = "Ready for your next lesson?", "Well done on your first lesson.", "You have taken the first step."
+                body = ("You have completed Lesson 1. The next lessons build on what you just learned: pauses, emphasis and intonation, each with a live practice with Rina. "
+                        "Unlock the full Academy to continue.")
+                btn = "See the full Academy &rarr;"
+            inner = f"""    <div style="padding:28px 0 8px;"><p style="font-size:26px;color:{es._INK};line-height:1.4;margin:0 0 20px;">Hi {first},</p></div>
+    <h1 style="font-family:{es._SERIF};font-size:34px;font-weight:700;color:{es._INK};margin:0 0 10px;line-height:1.15;">{head}</h1>
+    <p style="font-size:16px;color:{es._MUTED};margin:0 0 24px;">{sub}</p>
+    <div style="height:1px;background:{es._LINE};margin:0 0 28px;"></div>
+    <p style="font-size:17px;color:{es._MUTED};line-height:1.75;margin:0 0 28px;">{body}</p>
+    {es._rina_button(link, btn)}
+    <p style="font-size:15px;color:{es._MUTED};margin:28px 0 0;">Sevil Velsha<br>Author of Voice Control</p>"""
+            resp = es.resend.Emails.send({"from": es.FROM_EMAIL, "to": u.email, "subject": subject, "html": es._rina_shell(front, inner)})
+            d.add(models.EmailLog(user_id=u.id, email_type=etype, email_subject=subject, status="sent", resend_id=resp.get("id", "")))
+            d.commit()
+        except Exception as e:
+            print(f"[academy] event mail {kind}: {e}")
+        finally:
+            d.close()
+    threading.Thread(target=work, daemon=True).start()
+
+
 class RegisterIn(BaseModel):
     name: str
     email: str
@@ -1156,6 +1206,7 @@ def _grant(db, user_id, cs):
     except IntegrityError:
         db.rollback()
         row = db.query(AcademyAccess).filter_by(user_id=user_id).first()
+    _event_mail("purchase", user_id)
     return row
 
 
