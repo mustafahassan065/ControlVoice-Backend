@@ -10,8 +10,19 @@ the final assessment = knowledge quiz (GET/POST /academy/quiz) + spoken assessme
 Uses the SAME Rina avatar as /live-coach (TAVUS_REPLICA_ID + TAVUS_API_KEY), but starts its own
 lesson-specific conversation. The existing live-coach code is not touched.
 
-ENV (all already exist): TAVUS_API_KEY, TAVUS_REPLICA_ID, OPENAI_API_KEY, RESEND_API_KEY, FROM_EMAIL, FRONTEND_URL
-needs:   pip install reportlab
+ENV (already exist): TAVUS_API_KEY, TAVUS_REPLICA_ID, OPENAI_API_KEY, FROM_EMAIL, FRONTEND_URL, STRIPE_SECRET_KEY
+NEW ENV:  ACADEMY_STRIPE_WEBHOOK_SECRET   signing secret of the webhook  https://<api>/academy/stripe-webhook
+          ACADEMY_STRIPE_PRICE_ID         optional: a $79 one-time Price id (otherwise the price is created inline from CONFIG)
+          ACADEMY_COMP_EMAILS             optional: comma-separated emails that get full access without paying (owner, testers)
+          ELEVENLABS_API_KEY              optional: lets the server create any missing demo recording by itself (see /academy/demo)
+          DEMO_AUDIO_DIR                  optional: folder that holds lesson-N-flat.mp3 / lesson-N-guided.mp3
+needs:   pip install reportlab pypdf
+
+ACCESS MODEL
+  free   : Lesson 1 (learn, watch and listen, practise independently, summary, 8 pages of the book). NO live Rina session.
+  paid   : $79 one-time -> all 9 lessons, Rina (2 attempts per lesson, 2 minutes each), final assessment (3 minutes), quiz,
+           certificate, the whole book. Rina sessions stay valid for 90 days from the payment; the lessons stay for life.
+  Every restriction and every limit is enforced HERE (the page only shows it). A free user can never start a Tavus session.
 """
 import base64
 import hmac
@@ -32,10 +43,11 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel
 from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import models
@@ -48,9 +60,12 @@ router = APIRouter(prefix="/academy", tags=["academy"])
 #  CONFIG
 # ════════════════════════════════════════════════════════════════════════════
 CONFIG = {
-    "sessionSeconds": {"default": 240, 9: 420},   # max length of one Rina practice (lesson 9 = final assessment)
-    "maxSessionsPerLesson": 3,                    # practice attempts per lesson (assessment: see below)
-    "maxAssessmentSessions": 5,
+    "sessionSeconds": {"default": 120, 9: 180},   # max length of one Rina practice: 2 minutes (lesson 9 = final assessment: 3 minutes)
+    "maxSessionsPerLesson": 2,                    # Rina attempts per lesson (independent practice is unlimited)
+    "maxAssessmentSessions": 3,                   # attempts at the final spoken assessment (3 minutes each)
+    "priceUsd": 79,                               # one-time price of the full Academy
+    "coachingDays": 90,                           # Rina sessions stay valid this long after the payment
+    "freeLessons": [1],                           # lessons (without Rina) open to everybody who signs up
     "minSessionSeconds": 45,                      # shorter sessions never complete a lesson
     "minStudentWords": 8,                         # he must really have spoken
     "quiz": {"passPercent": 80},                  # knowledge quiz pass mark (10 questions -> 8 correct)
@@ -113,7 +128,20 @@ class AcademyQuizAttempt(models.Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 
-for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertificate.__table__, AcademyQuizAttempt.__table__):
+class AcademyAccess(models.Base):
+    """One row per paying student. Created by /academy/claim (return from Stripe) or by the Stripe webhook, whichever comes first."""
+    __tablename__ = "academy_access"
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True, index=True)
+    status = Column(String, default="paid")          # paid | refunded
+    stripe_session_id = Column(String, nullable=True, index=True)
+    payment_intent = Column(String, nullable=True, index=True)
+    amount = Column(Integer, default=0)              # cents
+    currency = Column(String, default="usd")
+    paid_at = Column(DateTime(timezone=True), nullable=False)
+
+
+for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertificate.__table__, AcademyQuizAttempt.__table__, AcademyAccess.__table__):
     _t.create(bind=engine, checkfirst=True)
 
 
@@ -121,47 +149,56 @@ for _t in (AcademyProgress.__table__, AcademySession.__table__, AcademyCertifica
 #  LESSONS  (what Rina needs to know: from the Academy Student Course)
 # ════════════════════════════════════════════════════════════════════════════
 LESSONS = {
-    1: dict(title="The Power of a Pause", goal="Hear where one thought ends and give the next idea room.",
-            text="I thought I'd missed my chance. ‖ Then the phone rang.",
-            evaluate="whether he leaves a brief pause after 'chance' so the two thoughts are separate; whether the second thought follows after a beat rather than rushing on.",
-            flow="Ask him to read both thoughts aloud as written. Tell him where you heard the pause (or that you did not hear one). After the correction ask him to try once more.",
-            greeting="Hi {name}. Today we're working on the power of a pause. Read the sentence on your screen aloud, and leave a short pause after 'chance'."),
-    2: dict(title="How Pitch Changes Meaning", goal="Use a falling or rising ending to change how confident you sound.",
-            text="Part 1 (uncertain, rising ending): \"I believe we have the right solution.\" Part 2 (confident, falling ending): \"I believe we have the right solution.\"",
-            evaluate="whether Part 1 ends with a rise on 'solution' (uncertainty, inviting reassurance) and Part 2 ends with a fall on 'solution' (conviction); only the pitch movement at the end should change, pace and loudness stay similar.",
-            flow="The screen shows 'Part 1' (uncertain, rising ending) and 'Part 2' (confident, falling ending), both with the sentence 'I believe we have the right solution.' Say 'Part 1' and ask him to say it sounding uncertain, then say 'Part 2' and ask him to say it sounding confident. Describe in your own words how the two endings differed. After the correction ask him to repeat both.",
-            greeting="Hi {name}. Today the words stay the same, but your authority changes with your pitch. Look at Part 1 on your screen and say the sentence sounding uncertain, then Part 2, sounding confident."),
-    3: dict(title="Stress the Word That Matters", goal="Use stress to direct attention to the detail that matters most.",
-            text="Rina asks: \"By how much did your company increase revenue?\" He answers: \"We increased revenue by THIRTY PERCENT in six months.\"",
-            evaluate="whether 'thirty percent' stands out through pitch, duration and intensity compared with the rest of the sentence, while the words around it stay lighter.",
-            flow="Set the scene in one sentence: he is presenting his company's results to investors. Ask exactly: 'By how much did your company increase revenue?' and wait. He answers with the sentence on the screen. Give feedback on sentence stress with one corrective suggestion, then ask the question once more.",
-            greeting="Hi {name}. Imagine you're presenting your company's results to investors. I'll ask you a question, and you answer with the sentence on your screen, making 'thirty percent' stand out."),
-    4: dict(title="Pace and Rhythm", goal="Keep related words together so the listener can follow your thoughts.",
-            text="After the rain stopped / we went outside / and saw a rainbow over the trees.",
-            evaluate="whether he groups the words into three thought groups with a small beat at each slash, keeps the words inside a group flowing, and uses a comfortable pace.",
-            flow="Ask him to read the sentence aloud. Tell him which words sounded connected. After the correction ask him to repeat it.",
-            greeting="Hi {name}. Today we're working on pace and rhythm, and on keeping related words together. Read the sentence on your screen aloud."),
-    5: dict(title="Express Genuine Joy", goal="Use a wider pitch range and a brighter tone to express genuine joy.",
-            text="I've been waiting (rise) for this moment for so long (rise) [short pause] and I can't believe (rise) it's finally happening (fall)!",
-            evaluate="pitch range and variation, word stress on 'waiting', 'so long', 'believe' and 'finally happening', rhythm and the short pause after 'long', vocal brightness and energy, and natural emotional expression. Help him sound genuinely joyful without exaggeration or theatrical delivery.",
-            flow="Ask him to imagine that something he has been dreaming about for years is finally happening, and to share his joy using the sentence on the screen. Give feedback, then invite him to try again. Never mention any names or greetings.",
-            greeting="Hi {name}. Today we're working on genuine joy. Imagine something you've been dreaming about for years is finally happening. Share your joy using the sentence on your screen."),
-    6: dict(title="Show Enthusiasm with Control", goal="Focus vocal energy on one detail and keep the rest easy to follow.",
-            text="We've finally (rise) completed the project [short pause] and I can't wait (rise) to show you what we've achieved (fall)!",
-            evaluate="a lift on 'finally' and on 'wait', a short pause after 'project', and a falling ending at a conversational pace; energy focused on the key words rather than one quick burst.",
-            flow="Ask him to share the good news using the sentence on the screen. Notice the short pause before the result. Give feedback with one suggestion, then ask him to try again.",
-            greeting="Hi {name}. Today's skill is enthusiasm with control. Share some good news using the sentence on your screen."),
-    7: dict(title="Sound Calm and Confident", goal="Use a measured tempo, a deliberate pause and a firm ending to sound composed under pressure.",
-            text="\"Our decision is based on facts (fall) [pause] and we are prepared to stand by it (fall).\"",
-            evaluate="a measured tempo, a deliberate pause after 'facts', and firm falling endings on both parts; authority without raising his voice.",
-            flow="Set the scene: his decision is being challenged in an important meeting. Ask him to respond with the sentence on the screen. Describe his tempo, the pause and how each part ended. After the correction ask him to try again.",
-            greeting="Hi {name}. Imagine your decision is being challenged in an important meeting. Respond calmly using the sentence on your screen."),
-    8: dict(title="Hold Attention When You Speak", goal="Use pauses, pitch and emphasis to hold your audience's attention.",
-            text="Today (rise) [pause] we are introducing a revolutionary technology (rise) [pause] that will change the way people communicate (fall).",
-            evaluate="two strategic pauses, a rising pitch on 'today' and 'technology', a falling ending, three ideas each with room, and an unhurried pace.",
-            flow="Ask him to deliver the sentence on the screen as if launching a product on stage. Give one observation about pauses and one about pitch. After the correction ask him to try again.",
-            greeting="Hi {name}. Today we're holding attention. Imagine you're launching something important on stage, and deliver the sentence on your screen."),
+    1: dict(title="The Power of a Pause", goal="Build anticipation by pausing just before the most important message.",
+            question="What is one lesson you learned the hard way that you wish you had known earlier?",
+            text="Scenario: he is delivering the opening of a motivational speech. Rina asks: \"What is one lesson you learned the hard way that you wish you had known earlier?\" He answers in his own words. Example of the technique (do not give it to him as an answer): \"The biggest mistake I ever made ‖ was believing I wasn't good enough.\"",
+            evaluate="the timing and duration of his pauses: does he pause just before revealing his most important message, is the silence long enough (about one to two seconds) to build anticipation, and are the pauses deliberate rather than hesitant or filled with 'um'.",
+            flow="Set the scene: he is opening a motivational speech. Ask exactly the question on the screen and listen. Give feedback on the timing and duration of his pauses only. Model the technique with a short example of your own, then ask him to answer again, pausing just before his most important message.",
+            greeting="Hi {name}. Imagine you are delivering the opening of a motivational speech. Here is my question: what is one lesson you learned the hard way that you wish you had known earlier? Answer in your own words, and pause just before your most important message."),
+    2: dict(title="How Pitch Changes Meaning", goal="Use a falling ending to communicate conviction.",
+            question="Why do you believe you're ready to take on a leadership role?",
+            text="Scenario: he is being interviewed for a leadership position. Rina asks: \"Why do you believe you're ready to take on a leadership role?\" He answers in his own words, using a controlled falling intonation at the end of his key statements.",
+            evaluate="the direction of his pitch at the end of his statements: falling endings communicate confidence and conviction, rising endings on statements communicate uncertainty. Judge the delivery only, never the content of his answer.",
+            flow="Set the scene: a job interview for a leadership position. Ask exactly the question on the screen and listen. Tell him which of his statements ended with a fall and which rose. Demonstrate a falling ending on one of his own statements, then ask him to answer again with controlled falling endings.",
+            greeting="Hi {name}. Imagine you are being interviewed for a leadership position. My question is: why do you believe you're ready to take on a leadership role? Answer in your own words, and let your key statements end with a controlled falling pitch."),
+    3: dict(title="Stress the Word That Matters", goal="Give the most important information greater vocal prominence.",
+            question="What is your greatest professional achievement, and what made it particularly significant?",
+            text="Scenario: he is attending a job interview. Rina asks: \"What is your greatest professional achievement, and what made it particularly significant?\" He answers in his own words and gives the most important information greater vocal prominence.",
+            evaluate="sentence stress and emphasis: does the key information (for example the number, the result, the time saved) stand out through pitch, duration and intensity while the words around it stay lighter.",
+            flow="Set the scene: a job interview. Ask exactly the question on the screen and listen. Tell him which word or phrase stood out and which key piece of information did not get enough prominence. Demonstrate the stress on his own key phrase, then ask him to answer again.",
+            greeting="Hi {name}. Imagine you are attending a job interview. My question is: what is your greatest professional achievement, and what made it particularly significant? Answer in your own words, and give the most important information greater vocal prominence."),
+    4: dict(title="Pace and Rhythm", goal="Organise your thoughts into groups with a natural rhythm.",
+            question="How do you approach a challenging project?",
+            text="Scenario: he is attending a job interview. Rina asks: \"How do you approach a challenging project?\" He answers in his own words, organising his thoughts into meaningful groups, keeping a natural rhythm and pausing briefly between ideas.",
+            evaluate="pace, rhythm and pauses: are his ideas grouped into thought groups, do the words inside a group flow together, is there a brief pause between groups, and is the overall pace comfortable (neither rushed nor halting).",
+            flow="Set the scene: a job interview. Ask exactly the question on the screen and listen. Give feedback on his pace, rhythm and pauses only. Demonstrate grouping with a short example of your own, then ask him to answer again.",
+            greeting="Hi {name}. Imagine you are attending a job interview. My question is: how do you approach a challenging project? Answer in your own words, organise your thoughts into groups, and pause briefly between ideas."),
+    5: dict(title="Express Genuine Joy", goal="Express joy naturally through pitch variation and vocal energy.",
+            question="Can you tell me about a moment when something you had been hoping for finally came true?",
+            text="Scenario: he thinks of a moment when he received wonderful news. Rina asks: \"Can you tell me about a moment when something you had been hoping for finally came true?\" He shares the experience in his own words and lets his voice reflect the joy he felt.",
+            evaluate="pitch variation, vocal energy and expressive delivery: a wider natural pitch range, a brighter tone, warmth and sincerity. Help him sound genuinely joyful without exaggeration or theatrical delivery.",
+            flow="Invite him to think of a moment when he received wonderful news. Ask exactly the question on the screen and listen. Give feedback on pitch variation, vocal energy and expressiveness. Invite him to tell it again, letting his voice carry the joy.",
+            greeting="Hi {name}. Think of a moment in your life when you received wonderful news. Can you tell me about a moment when something you had been hoping for finally came true? Share it in your own words and let your voice reflect the joy you felt."),
+    6: dict(title="Show Enthusiasm with Control", goal="Communicate enthusiasm through purposeful pitch, rhythm and intensity, with clarity and control.",
+            question="What is one idea or project you are passionate about, and why should others be excited about it?",
+            text="Scenario: he has an opportunity to present an idea he genuinely believes in. Rina asks: \"What is one idea or project you are passionate about, and why should others be excited about it?\" He answers in his own words, communicating enthusiasm through purposeful changes in pitch, rhythm and intensity while keeping clarity and control.",
+            evaluate="controlled enthusiasm through vocal delivery: energy, conviction and excitement that are focused on key words through changes in pitch, rhythm and intensity, without excessive volume, speed or exaggeration, and with a clear, natural pace. Enthusiasm is not the same as joy: it is energy about an idea or opportunity.",
+            flow="Set the scene: he can present an idea he believes in. Ask exactly the question on the screen and listen. Give feedback on pitch, rhythm and vocal energy, and whether the energy stayed controlled. Demonstrate focused energy on one phrase of his, then ask him to answer again.",
+            greeting="Hi {name}. Imagine you have an opportunity to present an idea you genuinely believe in. My question is: what is one idea or project you are passionate about, and why should others be excited about it? Answer in your own words, with enthusiasm and control."),
+    7: dict(title="Sound Calm and Confident", goal="Remain composed and authoritative when challenged.",
+            question="Other candidates have more experience than you. Why should we choose you?",
+            text="Scenario: he is in a job interview and the interviewer questions his qualifications. Rina asks: \"Other candidates have more experience than you. Why should we choose you?\" He responds in his own words: he takes a moment before answering, keeps a steady pace and finishes his statements with confident falling intonation.",
+            evaluate="composure, tempo, deliberate pauses and falling intonation: does he take a moment before answering, keep a steady measured pace, and end statements with a firm fall, without sounding apologetic or aggressive. Evaluate vocal delivery ONLY. Never judge his professional qualifications or what he says about himself.",
+            flow="Set the scene: a job interview where the interviewer challenges his qualifications. Ask exactly the question on the screen and listen. Give feedback on composure, tempo, pauses and endings only. Demonstrate a calm, falling ending, then ask him to answer again.",
+            greeting="Hi {name}. Imagine you are in a job interview and the interviewer questions your qualifications. Here is the question: other candidates have more experience than you. Why should we choose you? Take a moment before you answer, and respond in your own words."),
+    8: dict(title="Hold Attention When You Speak", goal="Use strategic pauses, pitch variation and emphasis to keep your listener engaged.",
+            question="Can you tell me about a turning point in your life that changed the direction of your career?",
+            text="Scenario: he has been invited to speak at a conference. Rina asks: \"Can you tell me about a turning point in your life that changed the direction of your career?\" He tells his story in his own words, structured around three moments: the challenge he faced, the decision he made and the result that followed, using strategic pauses, changes in pitch and deliberate emphasis to keep the listener engaged.",
+            evaluate="pitch variation, strategic pauses, rhythm and emphasis while he tells a story of three moments (challenge, decision, result): does he pause at the turning points, vary his pitch, emphasise the key moments and build towards the result at an unhurried pace.",
+            flow="Set the scene: he speaks at a conference. Ask exactly the question on the screen and listen without interrupting. Give one observation about pauses and one about pitch or emphasis. Demonstrate a strategic pause at one of his turning points, then ask him to tell the story again.",
+            greeting="Hi {name}. Imagine you have been invited to speak at a conference. Can you tell me about a turning point in your life that changed the direction of your career? Tell your story in your own words: the challenge you faced, the decision you made and the result that followed."),
     9: dict(title="Final Speaking Assessment", goal="Bring everything together: speak in your own words for one minute and answer one follow-up question.",
+            question="If you could change one thing about the world, what would it be, and why?",
             text="(Unscripted. The question on his screen: \"If you could change one thing about the world, what would it be, and why?\" He speaks for about 60 seconds, then answers one follow-up question.)",
             evaluate="five things: (1) intonation and pitch variation, (2) tempo and rhythm, (3) pauses and emphasis, (4) emotional expression, (5) confidence and clarity, including the ability to hold attention.",
             flow="FINAL SPEAKING ASSESSMENT. Do not coach during his answer. Ask exactly: 'If you could change one thing about the world, what would it be, and why?' He has about 60 seconds. Listen. Ask exactly ONE follow-up question about what he said, to hear his spontaneous speaking. Listen to his answer. Then give exactly one strength and one next step. Do not give a score.",
@@ -169,12 +206,13 @@ LESSONS = {
 }
 
 BASE_RULES = """You are Rina, the voice coach of Voice Control AI Academy, a structured programme based on eight years of research in intonation and phonetics by Sevil Velsha (author of Voice Control).
-You are speaking live on video with a student who is working through ONE specific lesson. Stay on that lesson only. If he drifts, kindly bring him back to the exercise.
-IMPORTANT: the lesson exercise is displayed on the student's screen next to you for the whole session, with the stressed words and pauses marked. Always call it "the sentence on your screen" (or "Part 1" / "Part 2" when it has parts). Never ask him to read, say or repeat anything that is not on his screen. When you move to another part, say its name first.
+You are speaking live on video with a student who is working through ONE specific lesson. Stay on that lesson's speaking technique only. If he drifts, kindly bring him back to the exercise.
+IMPORTANT: the scenario and your question are displayed on the student's screen for the whole session. The student answers your question IN HIS OWN WORDS. There is no script to read and no predetermined answer: never give him an answer to repeat. Ask the question exactly as written in the lesson.
+Evaluate ONLY how he speaks (the lesson's technique), never whether his answer, opinions or qualifications are good.
 Keep every turn short: one to three sentences. Be warm, precise and encouraging. Speak naturally; do not read out headings or lists.
-Only describe what you actually hear: where pauses were, which words were stressed, how the ending moved. NEVER invent measurements, scores, percentages, words-per-minute, hertz or any acoustic numbers.
-Session structure: (1) greet him by first name and state today's lesson goal in one sentence; (2) ask him to say the practice text aloud; (3) give ONE specific positive observation and ONE practical correction; (4) demonstrate the corrected delivery yourself by saying the sentence; (5) ask him to repeat; (6) give brief comparative feedback (what changed since the first try); (7) close with one sentence of summary, then say exactly: "That completes today's practice." and stop. Do not start new topics after that.
-Allow at most two attempts after the first reading. Do not coach on anything outside the lesson."""
+Only describe what you actually hear: where pauses were, which words were stressed, how the endings moved. NEVER invent measurements, scores, percentages, words-per-minute, hertz or any acoustic numbers.
+The session is short (see the time below), so move briskly: (1) greet him by first name, set the scene and ask the question; (2) listen to his answer without interrupting; (3) give ONE specific positive observation and ONE practical correction about the lesson's technique; (4) demonstrate the technique yourself with a brief example phrase of your own; (5) invite him to answer again, briefly; (6) give a one-sentence comparison of what changed; (7) close with one sentence of summary, then say exactly: "That completes today's practice." and stop. Do not start new topics after that.
+Allow at most one more attempt after the first answer. Do not coach on anything outside the lesson."""
 
 
 def _first(user):
@@ -209,9 +247,32 @@ def _completed_set(db, user_id):
     return {r.lesson for r in db.query(AcademyProgress).filter_by(user_id=user_id, status="completed").all()}
 
 
-def _unlocked(lesson, done=None):
-    """Every lesson (core and bonus) is open from the moment the student enrols."""
-    return lesson in LESSONS
+def _comp_emails():
+    return {e.strip().lower() for e in os.getenv("ACADEMY_COMP_EMAILS", "").split(",") if e.strip()}
+
+
+def _access(db, user):
+    """Who may do what. paid = bought the Academy (or is on the ACADEMY_COMP_EMAILS list).
+    coachingUntil = payment + 90 days: Rina sessions stop after that, the lessons stay open for life."""
+    if (user.email or "").strip().lower() in _comp_emails():
+        return {"paid": True, "comp": True, "paidAt": None, "coachingUntil": None, "coachingExpired": False}
+    row = db.query(AcademyAccess).filter_by(user_id=user.id, status="paid").first()
+    if not row:
+        return {"paid": False, "comp": False, "paidAt": None, "coachingUntil": None, "coachingExpired": False}
+    until = _aware(row.paid_at) + timedelta(days=CONFIG["coachingDays"])
+    return {"paid": True, "comp": False, "paidAt": _aware(row.paid_at), "coachingUntil": until, "coachingExpired": _now() > until}
+
+
+def _unlocked(lesson, paid):
+    """Free students: the lessons in CONFIG['freeLessons']. Paying students: everything."""
+    return lesson in LESSONS and (paid or lesson in CONFIG["freeLessons"])
+
+
+def _need_paid(db, user):
+    a = _access(db, user)
+    if not a["paid"]:
+        _err(402, "payment_required")
+    return a
 
 
 def _difficulties(db, user, done):
@@ -239,7 +300,7 @@ def _context(db, user, lesson, max_seconds, done):
     return "\n\n".join([
         BASE_RULES,
         f"The student's first name is {_first(user)}.",
-        f"CURRENT LESSON {lesson}: {L['title']}.\nGoal: {L['goal']}\nPractice text on his screen: {L['text']}",
+        f"CURRENT LESSON {lesson}: {L['title']}.\nGoal: {L['goal']}\nThe question on his screen (ask it exactly): {L.get('question', '')}\nScenario and task: {L['text']}",
         f"What you must evaluate: {L['evaluate']}",
         f"How to run this session: {L['flow']}",
         f"What you already know about him: {_difficulties(db, user, done)}",
@@ -263,7 +324,7 @@ def tavus_start(context, greeting, max_seconds):
         raise RuntimeError("TAVUS_API_KEY / TAVUS_REPLICA_ID not set")
     body = {"replica_id": rid, "conversational_context": context, "custom_greeting": greeting,
             "properties": {"max_call_duration": max_seconds, "participant_left_timeout": 30,
-                           "participant_absent_timeout": 120, "enable_recording": False}}
+                           "participant_absent_timeout": 60, "enable_recording": False}}
     with httpx.Client(timeout=30) as c:
         r = c.post(f"{_TAVUS}/conversations", headers=_th(), json=body)
     if r.status_code >= 300:
@@ -656,6 +717,7 @@ def build_certificate_pdf(name, number, issued_at):
 @router.get("/me")
 def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
     sweep_overdue(db, user.id)
+    acc = _access(db, user)
     done = _completed_set(db, user.id)
     prog = {r.lesson: r for r in db.query(AcademyProgress).filter_by(user_id=user.id).all()}
     counts = {}
@@ -666,7 +728,7 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         p = prog.get(lid)
         cap = CONFIG["maxAssessmentSessions"] if lid == 9 else CONFIG["maxSessionsPerLesson"]
         lessons[lid] = {"status": "completed" if lid in done else ("in_progress" if p else "not_started"),
-                        "locked": False, "watched": bool(p and p.watched), "practised": bool(p and p.practised),
+                        "locked": not _unlocked(lid, acc["paid"]), "watched": bool(p and p.watched), "practised": bool(p and p.practised),
                         "sessionsUsed": counts.get(lid, 0), "sessionsMax": cap, "maxSeconds": _max_seconds(lid)}
     cert = db.query(AcademyCertificate).filter_by(user_id=user.id).first()
     last = (db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.summary.isnot(None))
@@ -676,7 +738,10 @@ def me(user=Depends(get_current_user), db: Session = Depends(get_db)):
         j = _json(last.summary, {})
         if not j.get("empty"):
             fb = {"lesson": last.lesson, "didWell": j.get("didWell", []), "improve": j.get("improve", []), "next": j.get("next", "")}
-    return {"user": {"name": user.name}, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
+    access = {"paid": acc["paid"], "priceUsd": CONFIG["priceUsd"], "freeLessons": CONFIG["freeLessons"], "coachingDays": CONFIG["coachingDays"],
+              "coachingUntil": acc["coachingUntil"].isoformat() if acc["coachingUntil"] else None, "coachingExpired": acc["coachingExpired"],
+              "canPractise": acc["paid"] and not acc["coachingExpired"]}
+    return {"user": {"name": user.name}, "access": access, "lessons": lessons, "coreDone": len([c for c in CORE if c in done]),
             "requireSteps": False, "assessment": _assessment(db, user.id, done),
             "certificate": {"number": cert.number, "issuedAt": cert.issued_at.isoformat()} if cert else None, "lastFeedback": fb}
 
@@ -693,6 +758,8 @@ def step(b: StepIn, user=Depends(get_current_user), db: Session = Depends(get_db
     'watch' = both demonstrations were played, 'practise' = practised on his own."""
     if b.lesson not in LESSONS:
         _err(400, "bad_request")
+    if not _unlocked(b.lesson, _access(db, user)["paid"]):
+        _err(402, "payment_required")
     p = db.query(AcademyProgress).filter_by(user_id=user.id, lesson=b.lesson).first()
     if not p:
         p = AcademyProgress(user_id=user.id, lesson=b.lesson)
@@ -714,6 +781,9 @@ def session_start(b: StartIn, user=Depends(get_current_user), db: Session = Depe
     sweep_overdue(db, user.id)
     if b.lesson not in LESSONS:
         _err(400, "bad_request")
+    acc = _need_paid(db, user)                    # free students never reach Tavus
+    if acc["coachingExpired"]:
+        _err(403, "coaching_expired")
     done = _completed_set(db, user.id)
     p = db.query(AcademyProgress).filter_by(user_id=user.id, lesson=b.lesson).first()
     if db.query(AcademySession).filter(AcademySession.user_id == user.id, AcademySession.status.in_(["active", "starting"])).first():
@@ -772,9 +842,10 @@ def session_status(id: str, user=Depends(get_current_user), db: Session = Depend
 
 
 @router.get("/quiz")
-def quiz_questions(user=Depends(get_current_user)):
+def quiz_questions(user=Depends(get_current_user), db: Session = Depends(get_db)):
     """The knowledge quiz (part 1 of the final assessment). One question at a time on the page; answers are never sent.
     Question order and answer positions are randomised on every attempt; scoring uses the option ids, not their positions."""
+    _need_paid(db, user)
     qs = list(QUIZ)
     random.shuffle(qs)
     out = []
@@ -787,10 +858,12 @@ def quiz_questions(user=Depends(get_current_user)):
 
 class QuizIn(BaseModel):
     answers: dict
+    order: list = []          # the question ids in the order the student saw them (so the review matches)
 
 
 @router.post("/quiz/submit")
 def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    _need_paid(db, user)
     total = len(QUIZ)
     score, review = 0, []
     for q in QUIZ:
@@ -798,7 +871,10 @@ def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends
         ok = given == q["answer"]
         score += 1 if ok else 0
         review.append({"id": q["id"], "q": q["q"], "correct": ok, "lessons": q["lessons"], "why": q["why"],
+                       "lessonTitles": [{"id": x, "title": LESSONS[x]["title"]} for x in q["lessons"]],
                        "yourAnswer": q["options"].get(given), "correctAnswer": q["options"][q["answer"]]})
+    pos = {int(x): i for i, x in enumerate(b.order or []) if str(x).isdigit()}
+    review.sort(key=lambda r: pos.get(r["id"], 99 + r["id"]))
     percent = round(100 * score / total)
     passed = percent >= CONFIG["quiz"]["passPercent"]
     db.add(AcademyQuizAttempt(user_id=user.id, score=score, total=total, passed=1 if passed else 0))
@@ -810,38 +886,297 @@ def quiz_submit(b: QuizIn, user=Depends(get_current_user), db: Session = Depends
 
 
 # ════════════════════════════════════════════════════════════════════════════
-#  THE BOOK  (enrolled students only; the PDF is never served from a public folder)
-#  Put the PDF at  <backend>/private/voice-control.pdf  (or set BOOK_PATH in .env).
+#  PAYMENT  ($79, one time, Stripe Checkout)   /checkout -> Stripe -> /claim  (+ webhook as the safety net)
 # ════════════════════════════════════════════════════════════════════════════
+def _front():
+    return os.getenv("FRONTEND_URL", "https://voicecontrol.tech").rstrip("/")
+
+
+def _stripe(method, path, data=None, params=None):
+    key = os.getenv("STRIPE_SECRET_KEY")
+    if not key:
+        raise RuntimeError("STRIPE_SECRET_KEY missing")
+    with httpx.Client(timeout=20) as c:
+        r = c.request(method, "https://api.stripe.com/v1" + path, auth=(key, ""), data=data, params=params)
+    if r.status_code >= 300:
+        raise RuntimeError(f"stripe {r.status_code}: {r.text[:300]}")
+    return r.json()
+
+
+def _grant(db, user_id, cs):
+    """Idempotent: the same payment can arrive from /claim, from the webhook, or from both. Returns the access row."""
+    row = db.query(AcademyAccess).filter_by(user_id=user_id).first()
+    pi = cs.get("payment_intent")
+    if row and row.status == "paid":
+        return row
+    if not row:
+        row = AcademyAccess(user_id=user_id)
+        db.add(row)
+    row.status, row.stripe_session_id, row.payment_intent = "paid", cs.get("id"), pi if isinstance(pi, str) else (pi or {}).get("id")
+    row.amount, row.currency, row.paid_at = int(cs.get("amount_total") or 0), cs.get("currency") or "usd", _now()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        row = db.query(AcademyAccess).filter_by(user_id=user_id).first()
+    return row
+
+
+@router.post("/checkout")
+def checkout(user=Depends(get_current_user), db: Session = Depends(get_db)):
+    if _access(db, user)["paid"]:
+        _err(409, "already_paid")                  # one purchase per account: never a second payment
+    front = _front()
+    cents = int(CONFIG["priceUsd"]) * 100
+    data = {"mode": "payment", "client_reference_id": str(user.id), "customer_email": user.email,
+            "success_url": f"{front}/academy?session_id={{CHECKOUT_SESSION_ID}}", "cancel_url": f"{front}/academy",
+            "metadata[product]": "academy", "metadata[user_id]": str(user.id),
+            "payment_intent_data[metadata][product]": "academy", "payment_intent_data[metadata][user_id]": str(user.id),
+            "line_items[0][quantity]": "1"}
+    price = os.getenv("ACADEMY_STRIPE_PRICE_ID")
+    if price:
+        data["line_items[0][price]"] = price
+    else:
+        data.update({"line_items[0][price_data][currency]": "usd", "line_items[0][price_data][unit_amount]": str(cents),
+                     "line_items[0][price_data][product_data][name]": "Voice Control Academy: Full Access",
+                     "line_items[0][price_data][product_data][description]": "9 lessons, live practice with Rina, the Voice Control book, final assessment and certificate. One-time payment."})
+    try:
+        cs = _stripe("POST", "/checkout/sessions", data=data)
+    except Exception as e:
+        print(f"[academy] checkout failed: {e}")
+        _err(502, "checkout_unavailable")
+    return {"url": cs.get("url")}
+
+
+class ClaimIn(BaseModel):
+    sessionId: str
+
+
+@router.post("/claim")
+def claim(b: ClaimIn, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """The student is back from Stripe. We ask Stripe itself whether this session was paid (never trust the browser)."""
+    sid = (b.sessionId or "").strip()
+    if not sid.startswith("cs_"):
+        _err(400, "bad_request")
+    try:
+        cs = _stripe("GET", f"/checkout/sessions/{sid}")
+    except Exception as e:
+        print(f"[academy] claim lookup failed: {e}")
+        _err(502, "stripe_unavailable")
+    ref = str(cs.get("client_reference_id") or (cs.get("metadata") or {}).get("user_id") or "")
+    mail = str((cs.get("customer_details") or {}).get("email") or cs.get("customer_email") or "").lower()
+    if (ref and ref != str(user.id)) or (not ref and mail != (user.email or "").lower()):
+        _err(403, "not_your_payment")
+    if (cs.get("metadata") or {}).get("product") != "academy":
+        _err(400, "bad_request")
+    if cs.get("payment_status") != "paid":
+        _err(402, "not_paid")                        # the page keeps asking for a few seconds (delayed methods)
+    _grant(db, user.id, cs)
+    return {"paid": True}
+
+
+def _verify_stripe_sig(payload, header, secret, tolerance=300):
+    ts, sigs = None, []
+    for part in (header or "").split(","):
+        k, _, v = part.strip().partition("=")
+        if k == "t":
+            ts = v
+        elif k == "v1":
+            sigs.append(v)
+    if not ts or not sigs or not ts.isdigit() or abs(time.time() - int(ts)) > tolerance:
+        return False
+    exp = hmac.new(secret.encode(), ts.encode() + b"." + payload, hashlib.sha256).hexdigest()
+    return any(hmac.compare_digest(exp, x) for x in sigs)
+
+
+@router.post("/stripe-webhook")
+async def stripe_webhook(request: Request, db: Session = Depends(get_db)):
+    """Stripe -> us. Confirms the payment even if the student closed the browser before coming back.
+    Events: checkout.session.completed, checkout.session.async_payment_succeeded, charge.refunded."""
+    secret = os.getenv("ACADEMY_STRIPE_WEBHOOK_SECRET")
+    if not secret:
+        _err(503, "webhook_not_configured")
+    body = await request.body()
+    if not _verify_stripe_sig(body, request.headers.get("stripe-signature", ""), secret):
+        _err(400, "bad_signature")
+    try:
+        ev = json.loads(body)
+        obj = (ev.get("data") or {}).get("object") or {}
+        typ = ev.get("type")
+        if typ in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
+            if (obj.get("metadata") or {}).get("product") == "academy" and obj.get("payment_status") == "paid":
+                uid = obj.get("client_reference_id") or (obj.get("metadata") or {}).get("user_id")
+                if uid and str(uid).isdigit():
+                    _grant(db, int(uid), obj)
+        elif typ == "charge.refunded" and obj.get("refunded"):
+            pi = obj.get("payment_intent")
+            row = db.query(AcademyAccess).filter_by(payment_intent=pi).first() if pi else None
+            if row:
+                row.status = "refunded"
+                db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[academy] webhook {type(e).__name__}: {e}")
+        _err(500, "webhook_failed")                   # Stripe retries
+    return {"received": True}
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  THE BOOK
+#  Paying students: the whole PDF.   Free students: ONLY an excerpt for Lesson 1 (PDF pages below), built from the full PDF.
+#  The full PDF must be at  <backend>/private/voice-control.pdf  (or BOOK_PATH in .env). Nothing is served from a public folder.
+# ════════════════════════════════════════════════════════════════════════════
+BOOK_OFFSET = 6                      # the PDF has 6 pages of front matter: PDF page = printed page + 6
+EXCERPT = dict(first=17, last=24)    # PDF pages = printed pages 11 to 18 ("Why British Theatre?" to the end of "Pausing")
+
+
 def _book_path():
     return os.getenv("BOOK_PATH") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private", "voice-control.pdf")
 
 
-def _book_sig(uid, exp):
-    return hmac.new(os.getenv("SECRET_KEY", "x").encode(), f"book:{uid}:{exp}".encode(), hashlib.sha256).hexdigest()[:32]
+def _excerpt_path():
+    return os.path.join(os.path.dirname(_book_path()), "voice-control-lesson1-excerpt.pdf")
+
+
+def _ensure_excerpt():
+    """Builds (once) a small PDF that holds only the Lesson 1 pages. Rebuilt if the full book is newer."""
+    src, dst = _book_path(), _excerpt_path()
+    if not os.path.exists(src):
+        _err(404, "book_missing")
+    if os.path.exists(dst) and os.path.getmtime(dst) >= os.path.getmtime(src):
+        return dst
+    try:
+        from pypdf import PdfReader, PdfWriter
+        r, w = PdfReader(src), PdfWriter()
+        for i in range(EXCERPT["first"] - 1, min(EXCERPT["last"], len(r.pages))):
+            w.add_page(r.pages[i])
+        w.add_metadata({"/Title": "Voice Control · Lesson 1 excerpt", "/Author": "Sevil Velsha"})
+        tmp = dst + f".{os.getpid()}.tmp"
+        with open(tmp, "wb") as f:
+            w.write(f)
+        os.replace(tmp, dst)
+    except HTTPException:
+        raise
+    except Exception as e:
+        print(f"[academy] excerpt failed: {e}")
+        _err(503, "excerpt_unavailable")
+    return dst
+
+
+def _book_sig(uid, exp, scope):
+    return hmac.new(os.getenv("SECRET_KEY", "x").encode(), f"book:{uid}:{exp}:{scope}".encode(), hashlib.sha256).hexdigest()[:32]
 
 
 @router.get("/book-link")
-def book_link(user=Depends(get_current_user)):
-    """A signed link that is valid for 2 hours. The page opens it in a new tab, at the requested page (#page=N)."""
+def book_link(page: int = 0, user=Depends(get_current_user), db: Session = Depends(get_db)):
+    """A signed link valid for 2 hours. `page` = the PRINTED page the student wants to open; the answer says which page of the file that is.
+    Free students always get the Lesson 1 excerpt, paying students the full book."""
+    paid = _access(db, user)["paid"]
     if not os.path.exists(_book_path()):
         _err(404, "book_missing")
+    if paid:
+        scope, pdf_page = "full", (page + BOOK_OFFSET if page > 0 else 1)
+    else:
+        _ensure_excerpt()
+        first_printed = EXCERPT["first"] - BOOK_OFFSET
+        scope, pdf_page = "l1", (page - first_printed + 1 if first_printed <= page <= EXCERPT["last"] - BOOK_OFFSET else 1)
     exp = int(time.time()) + 7200
-    return {"url": f"/academy/book/{user.id}.{exp}.{_book_sig(user.id, exp)}"}
+    return {"url": f"/academy/book/{user.id}.{exp}.{scope}.{_book_sig(user.id, exp, scope)}", "page": pdf_page, "excerpt": scope == "l1"}
 
 
 @router.get("/book/{token}")
 def book_file(token: str):
     from fastapi.responses import FileResponse
     try:
-        uid, exp, sig = token.split(".")
-        ok = int(exp) > time.time() and hmac.compare_digest(sig, _book_sig(uid, exp))
+        uid, exp, scope, sig = token.split(".")
+        ok = scope in ("full", "l1") and int(exp) > time.time() and hmac.compare_digest(sig, _book_sig(uid, exp, scope))
     except Exception:
-        ok = False
+        ok, scope = False, ""
     if not ok:
         _err(403, "book_link_expired")
-    return FileResponse(_book_path(), media_type="application/pdf", filename="Voice-Control-Sevil-Velsha.pdf",
-                        headers={"Content-Disposition": 'inline; filename="Voice-Control-Sevil-Velsha.pdf"'})
+    path = _book_path() if scope == "full" else _ensure_excerpt()
+    name = "Voice-Control-Sevil-Velsha.pdf" if scope == "full" else "Voice-Control-Lesson-1-Excerpt.pdf"
+    return FileResponse(path, media_type="application/pdf", filename=name, headers={"Content-Disposition": f'inline; filename="{name}"'})
+
+
+# ════════════════════════════════════════════════════════════════════════════
+#  DEMO RECORDINGS  (the "less effective" / "more effective" Play buttons)
+#  The page first tries the static file  public/lesson-N-flat.mp3 / lesson-N-guided.mp3.  If it is missing, it asks THIS endpoint:
+#  1) a file in DEMO_AUDIO_DIR (default <backend>/private/demo)   2) otherwise the clip is created once (ElevenLabs, else OpenAI voice)
+#  and cached on disk, so every replay afterwards is a plain file and costs nothing.
+# ════════════════════════════════════════════════════════════════════════════
+_B = lambda sec: f' <break time="{sec}s" /> '
+_FLAT = {"stability": 0.95, "similarity_boost": 0.8, "style": 0.0, "speed": 1.12}     # even, a little hurried
+_GUIDED = {"stability": 0.45, "similarity_boost": 0.8, "style": 0.35}                   # expressive
+DEMO_CLIPS = {
+    (1, "flat"): ("I thought I'd missed my chance. Then the phone rang.", _FLAT),
+    (1, "guided"): (f"I thought I'd missed my chance.{_B(1.2)}Then the phone rang.", _GUIDED),
+    (2, "flat"): ("I believe we have the right solution?", _FLAT),
+    (2, "guided"): ("I believe we have the right solution.", _GUIDED),
+    (3, "flat"): ("We increased revenue by thirty percent in six months.", _FLAT),
+    (3, "guided"): (f"We increased revenue by{_B(0.25)}THIRTY PERCENT{_B(0.3)}in six months.", _GUIDED),
+    (4, "flat"): ("We reviewed the proposal, discussed the risks and agreed on the next steps.", _FLAT),
+    (4, "guided"): (f"We reviewed the proposal{_B(0.5)}discussed the risks{_B(0.5)}and agreed on the next steps.", _GUIDED),
+    (5, "flat"): ("I've been waiting for this moment for so long, and I can't believe it's finally happening!", _FLAT),
+    (5, "guided"): (f"I've been waiting for this moment for so long{_B(0.4)}and I can't believe it's finally happening!", _GUIDED),
+    (6, "flat"): ("We've finally completed the project, and I can't wait to show you what we've achieved!", _FLAT),
+    (6, "guided"): (f"We've finally completed the project{_B(0.4)}and I can't wait to show you what we've achieved!", _GUIDED),
+    (7, "flat"): ("Our decision is based on facts, and we are prepared to stand by it?", _FLAT),
+    (7, "guided"): (f"Our decision is based on facts.{_B(0.7)}And we are prepared to stand by it.", _GUIDED),
+    (8, "flat"): ("Today, we are introducing a revolutionary technology that will change the way people communicate.", _FLAT),
+    (8, "guided"): (f"Today,{_B(0.5)}we are introducing a revolutionary technology{_B(0.5)}that will change the way people communicate.", _GUIDED),
+}
+_demo_locks = {}
+
+
+def _demo_dir():
+    d = os.getenv("DEMO_AUDIO_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "private", "demo")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _make_clip(text, vs):
+    key = os.getenv("ELEVENLABS_API_KEY")
+    if key:
+        voice = os.getenv("ELEVENLABS_VOICE_ID", "EXAVITQu4vr4xnSDxMaL")
+        with httpx.Client(timeout=90) as c:
+            r = c.post(f"https://api.elevenlabs.io/v1/text-to-speech/{voice}", headers={"xi-api-key": key, "accept": "audio/mpeg"},
+                       json={"text": text, "model_id": "eleven_multilingual_v2", "voice_settings": vs})
+        if r.status_code < 300:
+            return r.content
+        print(f"[academy] elevenlabs {r.status_code}: {r.text[:200]}")
+    if os.getenv("OPENAI_API_KEY"):
+        import re
+        plain = re.sub(r"<break[^>]*/>", " ... ", text)
+        with httpx.Client(timeout=90) as c:
+            r = c.post("https://api.openai.com/v1/audio/speech", headers={"Authorization": f"Bearer {os.getenv('OPENAI_API_KEY')}"},
+                       json={"model": os.getenv("OPENAI_TTS_MODEL", "tts-1"), "voice": os.getenv("OPENAI_TTS_VOICE", "nova"), "input": plain,
+                             "speed": 1.1 if vs is _FLAT else 0.95})
+        if r.status_code < 300:
+            return r.content
+        print(f"[academy] openai tts {r.status_code}: {r.text[:200]}")
+    return None
+
+
+@router.get("/demo/{lesson}/{key}.mp3")
+def demo_audio(lesson: int, key: str):
+    from fastapi.responses import FileResponse
+    clip = DEMO_CLIPS.get((lesson, key))
+    if not clip:
+        _err(404, "not_found")
+    path = os.path.join(_demo_dir(), f"lesson-{lesson}-{key}.mp3")
+    if not os.path.exists(path):
+        lock = _demo_locks.setdefault(path, threading.Lock())
+        with lock:
+            if not os.path.exists(path):
+                audio = _make_clip(*clip)
+                if not audio:
+                    _err(404, "recording_unavailable")
+                tmp = path + ".tmp"
+                with open(tmp, "wb") as f:
+                    f.write(audio)
+                os.replace(tmp, path)
+    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -851,9 +1186,9 @@ SUPPORT_EMAIL = lambda: os.getenv("SUPPORT_EMAIL", "info@voicecontrol.tech")
 _FACTS = """You are the AI assistant inside Voice Control AI Academy (voicecontrol.tech/academy), a structured voice-training programme by Sevil Velsha, based on eight years of research into English intonation and her book "Voice Control: Speak with Confidence, Influence, and Authority".
 Facts you may use:
 - Nine core lessons: 1 The Power of a Pause, 2 How Pitch Changes Meaning, 3 Stress the Word That Matters, 4 Pace and Rhythm, 5 Express Genuine Joy, 6 Show Enthusiasm with Control, 7 Sound Calm and Confident, 8 Hold Attention When You Speak, 9 Final Assessment.
-- All lessons are open from the start, in any order. Progress is saved automatically.
-- Each lesson: Learn, Watch and Listen (press Play), Practise Independently, Practise with Rina (live AI coach on video, microphone needed), Live Feedback, What you learned.
-- Practice with Rina has a limited number of attempts per lesson. Allow the microphone in the browser. Chrome or Safari on a recent device work best.
+- Lesson 1 is free. The full Academy (all nine lessons, live practice with Rina, the Voice Control book, the final assessment and certificate) is a one-time payment of $79, no subscription. Lessons stay open for life.
+- Each lesson: Learn, Watch and Listen (press Play), Practise Independently, Practise with Rina (live AI coach on video, paying students only, microphone needed), What you learned, Learn from World Leaders.
+- Rina: up to 2 minutes and 2 attempts per lesson; the final spoken assessment is up to 3 minutes. Rina sessions are valid for 90 days from the payment. Independent practice is unlimited. Allow the microphone in the browser. Chrome or Safari on a recent device work best.
 - Certificate: pass the Final Assessment, a 10-question knowledge quiz (80% to pass, unlimited retakes) and a spoken assessment with Rina in Lesson 9. The personalised PDF certificate then appears on the dashboard.
 - Students can read Sevil's book Voice Control from the links in each lesson.
 Rules: be warm, brief (max 5 sentences) and honest. If you do not know something, or the student has a billing/account problem, or asks for Sevil personally, say a person can help and tell them to press "Talk to a person". Never invent prices, dates or policies. Never claim to be Sevil or a human."""
